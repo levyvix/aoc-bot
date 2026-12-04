@@ -10,3 +10,5 @@ inputs/
 *.egg-info/
 dist/
 build/
+# Ignore newly generated local solutions; historical files already tracked remain tracked.
+solutions/[0-9]*/
