@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -9,6 +12,99 @@ from pathlib import Path
 from aoc_bot.artifacts import ARTIFACT_DIR
 
 DEFAULT_AGENT_TIMEOUT_SECONDS = 1800
+MODEL_CONFIG = ARTIFACT_DIR / "config.json"
+
+
+def _agent_command(prompt: str, model: str | None) -> list[str]:
+    command = ["opencode", "run", "--auto"]
+    if model:
+        command.extend(["--model", model])
+    command.append(prompt)
+    return command
+
+
+def _available_models() -> list[str]:
+    result = subprocess.run(
+        ["opencode", "models"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise ValueError(
+            "Could not list OpenCode models. Check the OpenCode CLI configuration."
+            + (f"\n{detail}" if detail else "")
+        )
+
+    model_ids = set()
+    for line in result.stdout.splitlines():
+        fields = line.strip().split()
+        if fields and re.fullmatch(r"[\w.-]+/[\w./:#-]+", fields[0]):
+            model_ids.add(fields[0].rstrip(".,:"))
+    return sorted(model_ids)
+
+
+def _choose_model() -> str:
+    if not sys.stdin.isatty():
+        raise ValueError(
+            "No model is saved yet. Run `uv run aoc model` in a terminal first."
+        )
+
+    models = _available_models()
+    if not models:
+        raise ValueError(
+            "OpenCode did not report any models. Check `opencode models`; "
+            "use `/connect` in OpenCode only if your chosen provider requires sign-in."
+        )
+
+    print("Choose an OpenCode model for this project:")
+    for index, model_id in enumerate(models, start=1):
+        print(f"  {index}) {model_id}")
+    while True:
+        choice = input(f"Selection [1-{len(models)}]: ").strip()
+        try:
+            model_id = models[int(choice) - 1]
+        except (ValueError, IndexError):
+            print("Enter one of the listed numbers, or Ctrl+C to cancel.")
+            continue
+        ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+        settings = {}
+        if MODEL_CONFIG.exists():
+            settings = json.loads(MODEL_CONFIG.read_text(encoding="utf-8"))
+        settings["opencode_model"] = model_id
+        MODEL_CONFIG.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+        print(f"Saved {model_id} in {MODEL_CONFIG}")
+        return model_id
+
+
+def choose_model() -> str:
+    """Interactively select and persist an OpenCode model."""
+    executable = shutil.which("opencode")
+    if executable is None:
+        raise ValueError("OpenCode CLI was not found; install it before choosing a model")
+    return _choose_model()
+
+
+def configured_model() -> str:
+    """Return the saved model or ask the user to choose one."""
+    return _configured_model()
+
+
+def _configured_model() -> str:
+    override = os.environ.get("OPENCODE_MODEL")
+    if override:
+        return override
+    if MODEL_CONFIG.exists():
+        try:
+            configured = json.loads(MODEL_CONFIG.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid model settings in {MODEL_CONFIG}: {exc}") from exc
+        model_id = configured.get("opencode_model")
+        if model_id:
+            return str(model_id)
+    return choose_model()
 
 
 def _stop_process(process: subprocess.Popen[str]) -> None:
@@ -26,10 +122,6 @@ def run_agent(
     output_file: Path | None = None,
     model: str | None = None,
 ) -> int:
-    if not os.environ.get("CURSOR_API_KEY"):
-        print("ERROR: CURSOR_API_KEY is not set", file=sys.stderr)
-        return 1
-
     year = os.environ.get("AOC_YEAR")
     day = os.environ.get("AOC_DAY")
     if not year or not day:
@@ -38,14 +130,31 @@ def run_agent(
 
     prompt_path = prompt_file or (ARTIFACT_DIR / "prompt.md")
     output_path = output_file or (ARTIFACT_DIR / "agent-output.md")
-    model_name = model or os.environ.get("CURSOR_MODEL", "composer-2.5")
 
     if not prompt_path.is_file():
         print(f"ERROR: prompt file not found: {prompt_path}", file=sys.stderr)
         return 1
 
     prompt = prompt_path.read_text(encoding="utf-8")
-    print(f"==> Cursor agent (model={model_name}, year={year}, day={day})", flush=True)
+    executable = shutil.which("opencode")
+    if executable is None:
+        print(
+            "ERROR: OpenCode CLI was not found. Install OpenCode, sign in to "
+            "a model provider if needed, then run this command again."
+        )
+        return 1
+
+    try:
+        model_name = model or _configured_model()
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    command = _agent_command(prompt, model_name)
+    model_label = f", model={model_name}" if model_name else ""
+    print(
+        f"==> OpenCode agent ({year} day {day}{model_label})",
+        flush=True,
+    )
 
     timeout_raw = os.environ.get("AGENT_TIMEOUT_SECONDS")
     timeout = int(timeout_raw) if timeout_raw else DEFAULT_AGENT_TIMEOUT_SECONDS
@@ -53,7 +162,7 @@ def run_agent(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as output_handle:
         process = subprocess.Popen(
-            ["agent", "-p", prompt, "--force", "--model", model_name, "--output-format", "text"],
+            [executable, *command[1:]],
             stdout=subprocess.PIPE,
             stderr=None,
             text=True,

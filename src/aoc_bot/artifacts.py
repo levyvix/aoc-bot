@@ -10,7 +10,7 @@ from aoc_bot.solution_paths import ensure_solution_dir, part_file, solution_dir
 from aoc_bot.solver.base import strip_html
 
 ARTIFACT_DIR = Path(".aoc")
-PROMPT_TEMPLATE = Path(".github/codex/prompts/autonomous.md.template")
+PROMPT_TEMPLATE = Path("prompts/autonomous.md.template")
 PROMPT_OUTPUT = ARTIFACT_DIR / "prompt.md"
 
 

@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime
 
 from aoc_bot.artifacts import (
     ARTIFACT_DIR,
@@ -15,7 +16,15 @@ from aoc_bot.artifacts import (
     write_artifacts,
 )
 from aoc_bot.client import AoCClient, SubmitResult
-from aoc_bot.config import SUBMIT_COOLDOWN_SECONDS, Settings, is_historical_replay, resolve_day
+from aoc_bot.config import (
+    SUBMIT_COOLDOWN_SECONDS,
+    Settings,
+    EST,
+    current_aoc_day,
+    is_historical_replay,
+    max_event_day,
+    resolve_day,
+)
 from aoc_bot.solver.local import LocalSolver
 
 
@@ -37,6 +46,28 @@ def prepare() -> int:
     )
     print(json.dumps(meta, indent=2))
     return 0
+
+
+def next_unsolved_day(year: int | None = None) -> int | None:
+    """Find the first released day that is not complete on the logged-in account."""
+    settings = Settings.from_env()
+    year = year or settings.year
+    last_day = max_event_day(year)
+    current_year = datetime.now(EST).year
+
+    if year > current_year:
+        raise ValueError(f"AoC {year} has not happened yet.")
+    if year == current_year:
+        unlocked_day = current_aoc_day(year)
+        if unlocked_day is None:
+            raise ValueError(
+                f"AoC {year} is not currently releasing puzzles. Set AOC_YEAR to "
+                "a past year to solve its archive."
+            )
+        last_day = min(last_day, unlocked_day)
+
+    with AoCClient(settings.session, year) as client:
+        return client.next_incomplete_day(last_day)
 
 
 def refresh() -> int:

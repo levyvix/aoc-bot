@@ -5,8 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-from aoc_bot.agent import run_agent
-from aoc_bot.config import max_event_day
+from aoc_bot.agent import choose_model, run_agent
+from aoc_bot.config import Settings
 from aoc_bot.artifacts import skip_commit_enabled
 from aoc_bot.git_push import push_solutions
 from aoc_bot.prompt import render_prompt
@@ -26,9 +26,9 @@ def _add_part_commands(sub: argparse._SubParsersAction) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aoc",
-        description="Advent of Code automation — agent toolkit and CI workflows",
+        description="Solve the next incomplete Advent of Code puzzle locally with OpenCode",
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command")
 
     sub.add_parser("prepare", help="Fetch input and puzzle text from adventofcode.com")
     sub.add_parser("refresh", help="Re-fetch puzzle page (after Part 1 accepted)")
@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("assert-day", help="Exit 1 if .aoc/meta.json does not match AOC_YEAR/AOC_DAY")
     sub.add_parser("render-prompt", help="Write the autonomous agent prompt to .aoc/prompt.md")
     sub.add_parser("verify", help="Post-agent sanity check (assert-day + solution files)")
+    sub.add_parser("model", help="Choose and save an OpenCode model for this project")
 
     check = sub.add_parser("check-day", help="Exit 0 if day is already solved")
     check.add_argument(
@@ -45,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Only check solution files exist (no AoC fetch, no session)",
     )
 
-    agent = sub.add_parser("run-agent", help="Run the Cursor agent against .aoc/prompt.md")
+    agent = sub.add_parser("run-agent", help="Run OpenCode against .aoc/prompt.md")
     agent.add_argument("--prompt", type=Path, default=None)
     agent.add_argument("--output", type=Path, default=None)
     agent.add_argument("--model", default=None)
@@ -56,22 +57,36 @@ def build_parser() -> argparse.ArgumentParser:
 
     solve = sub.add_parser(
         "solve-day",
-        help="Full pipeline: prepare → prompt → agent → verify → push",
+        help="Solve the next incomplete challenge (push is opt-in)",
     )
     solve.add_argument(
         "--skip-commit",
         action="store_true",
         help="Do not push solutions (also respects AOC_SKIP_COMMIT)",
     )
+    solve.add_argument(
+        "--push",
+        action="store_true",
+        help="Commit and push the solution after it is accepted",
+    )
 
-    replay = sub.add_parser("replay-year", help="Solve a range of days sequentially")
-    replay.add_argument("--year", type=int, default=None)
-    replay.add_argument("--start", type=int, default=None)
-    replay.add_argument("--end", type=int, default=None)
-    replay.add_argument(
+    batch = sub.add_parser(
+        "batch",
+        aliases=["replay-year"],
+        help="Solve every incomplete released day in a year",
+    )
+    batch.add_argument("--year", type=int, default=None)
+    batch.add_argument("--start", type=int, default=None)
+    batch.add_argument("--end", type=int, default=None)
+    batch.add_argument(
         "--skip-commit",
         action="store_true",
         help="Do not push solutions (also respects AOC_SKIP_COMMIT)",
+    )
+    batch.add_argument(
+        "--push",
+        action="store_true",
+        help="Commit and push each solution after it is accepted",
     )
 
     _add_part_commands(sub)
@@ -88,6 +103,8 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         match args.command:
+            case None:
+                return solve_day()
             case "prepare":
                 return toolkit.prepare()
             case "refresh":
@@ -108,6 +125,9 @@ def main(argv: list[str] | None = None) -> int:
                 return render_prompt()
             case "verify":
                 return toolkit.verify()
+            case "model":
+                choose_model()
+                return 0
             case "run-agent":
                 return run_agent(
                     prompt_file=args.prompt,
@@ -125,15 +145,20 @@ def main(argv: list[str] | None = None) -> int:
                     day = day or int(meta["day"])
                 return push_solutions(year, day)
             case "solve-day":
-                skip = args.skip_commit or skip_commit_enabled()
+                skip = args.skip_commit or not args.push or skip_commit_enabled()
                 return solve_day(skip_commit=skip)
-            case "replay-year":
-                year = args.year or int(os.environ["AOC_YEAR"])
-                start = args.start or int(os.environ.get("AOC_START_DAY", "1"))
-                end = args.end or int(
-                    os.environ.get("AOC_END_DAY", str(max_event_day(year)))
+            case "batch" | "replay-year":
+                settings = Settings.from_env()
+                year = args.year or settings.year
+                start = (
+                    args.start
+                    if args.start is not None
+                    else int(os.environ.get("AOC_START_DAY", "1"))
                 )
-                skip = args.skip_commit or skip_commit_enabled()
+                end = args.end
+                if end is None and os.environ.get("AOC_END_DAY"):
+                    end = int(os.environ["AOC_END_DAY"])
+                skip = args.skip_commit or not args.push or skip_commit_enabled()
                 return replay_year(
                     year=year,
                     start_day=start,

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
+from datetime import datetime
 
-from aoc_bot.agent import run_agent
+from aoc_bot.agent import configured_model, run_agent
 from aoc_bot.artifacts import ARTIFACT_DIR, load_meta, skip_commit_enabled
-from aoc_bot.config import Settings, max_event_day, resolve_day
-from aoc_bot.git_push import pull_rebase, push_solutions
+from aoc_bot.config import EST, Settings, current_aoc_day, max_event_day
+from aoc_bot.git_push import push_solutions
 from aoc_bot.prompt import render_prompt
 from aoc_bot import toolkit
 
@@ -15,7 +17,8 @@ DEFAULT_SOLVE_ATTEMPTS = 3
 
 
 def day_already_solved() -> bool:
-    return toolkit.day_fully_solved()
+    """Check the AoC account directly, regardless of local solution files."""
+    return toolkit.day_complete_on_site() == 0
 
 
 def _aoc_incomplete_retry_note() -> str:
@@ -38,7 +41,15 @@ def _verify_retry_note() -> str:
     )
 
 
-def run_solve_attempts(*, year: int, day: int, output: Path) -> int:
+def run_solve_attempts(
+    *, year: int, day: int, output: Path
+) -> int:
+    try:
+        model = configured_model()
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
     max_attempts = int(os.environ.get("AOC_SOLVE_ATTEMPTS", str(DEFAULT_SOLVE_ATTEMPTS)))
     dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
     retry_note = ""
@@ -52,7 +63,7 @@ def run_solve_attempts(*, year: int, day: int, output: Path) -> int:
         if toolkit.assert_day() != 0:
             return 1
 
-        agent_rc = run_agent(output_file=output)
+        agent_rc = run_agent(output_file=output, model=model)
         if agent_rc != 0:
             print(
                 f"WARN: agent exited {agent_rc} — checking results anyway",
@@ -98,7 +109,16 @@ def _skip_past_event_end(year: int, day: int) -> bool:
 
 def solve_day(*, skip_commit: bool | None = None) -> int:
     settings = Settings.from_env()
-    day = resolve_day(settings)
+    os.environ["AOC_YEAR"] = str(settings.year)
+    day = settings.day
+    if day is None:
+        day = toolkit.next_unsolved_day(settings.year)
+        if day is None:
+            print(f"All released AoC {settings.year} puzzles are complete on your account.")
+            return 0
+        os.environ["AOC_DAY"] = str(day)
+        print(f"==> Next unsolved challenge: AoC {settings.year} day {day}", flush=True)
+
     if _skip_past_event_end(settings.year, day):
         return 0
 
@@ -112,7 +132,8 @@ def solve_day(*, skip_commit: bool | None = None) -> int:
     if run_solve_attempts(year=year, day=day, output=output) != 0:
         return 1
 
-    should_skip = skip_commit if skip_commit is not None else skip_commit_enabled()
+    should_skip = skip_commit if skip_commit is not None else True
+    should_skip = should_skip or skip_commit_enabled()
     if should_skip:
         return 0
 
@@ -124,21 +145,47 @@ def replay_year(
     *,
     year: int,
     start_day: int,
-    end_day: int,
+    end_day: int | None = None,
     skip_commit: bool | None = None,
 ) -> int:
-    should_skip = skip_commit if skip_commit is not None else skip_commit_enabled()
+    if start_day < 1:
+        raise ValueError("Batch start day must be at least 1.")
+    if end_day is not None and end_day < 1:
+        raise ValueError("Batch end day must be at least 1.")
+    if end_day is not None and end_day < start_day:
+        raise ValueError("Batch end day must be greater than or equal to start day.")
+
+    should_skip = skip_commit if skip_commit is not None else True
+    should_skip = should_skip or skip_commit_enabled()
     dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
 
-    last_day = min(end_day, max_event_day(year))
-    if end_day > last_day:
+    current_year = datetime.now(EST).year
+    if year > current_year:
+        raise ValueError(f"AoC {year} has not happened yet.")
+
+    last_available_day = max_event_day(year)
+    if year == current_year:
+        released_day = current_aoc_day(year)
+        if released_day is None:
+            raise ValueError(
+                f"AoC {year} is not currently releasing puzzles; choose a past year."
+            )
+        last_available_day = min(last_available_day, released_day)
+
+    requested_end = end_day if end_day is not None else last_available_day
+    last_day = min(requested_end, last_available_day)
+    if requested_end > last_day:
         print(
-            f"NOTE: capping replay end at day {last_day} for {year} "
-            f"(requested end day {end_day})",
+            f"NOTE: capping batch end at day {last_day} for {year} "
+            f"(requested end day {requested_end})",
             flush=True,
         )
 
-    print(f"==> Replaying AoC {year} days {start_day}–{last_day} (dry_run={dry_run})", flush=True)
+    if start_day > last_day:
+        print(f"No released AoC {year} days in the requested range.")
+        return 0
+
+    print(f"==> Solving AoC {year} days {start_day}–{last_day} (dry_run={dry_run})", flush=True)
     os.environ["AOC_YEAR"] = str(year)
 
     for day in range(start_day, last_day + 1):
@@ -148,11 +195,7 @@ def replay_year(
         print("############################################")
         os.environ["AOC_DAY"] = str(day)
 
-        if not should_skip and pull_rebase() != 0:
-            return 1
-
         if day_already_solved():
-            print(f"SKIP: day {day} fully solved (AoC stars)")
             continue
 
         if toolkit.prepare() != 0:
@@ -167,5 +210,5 @@ def replay_year(
         if not should_skip and push_solutions(year, day) != 0:
             return 1
 
-    print(f"==> Finished {year} days {start_day}–{last_day}")
+    print(f"==> Finished AoC {year} days {start_day}–{last_day}")
     return 0

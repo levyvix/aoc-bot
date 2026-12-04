@@ -1,7 +1,7 @@
 [project]
 name = "aoc-bot"
 version = "0.1.0"
-description = "Autonomous Advent of Code solver — Cursor agent in GitHub Actions"
+description = "Local Advent of Code solver with OpenCode models"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

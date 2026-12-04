@@ -81,7 +81,20 @@ class AoCClient:
         """True when the logged-in account has both stars for this day."""
         response = self._client.get(f"/{self.year}/day/{day}")
         response.raise_for_status()
+        soup = BeautifulSoup(response.text, "html.parser")
+        if not soup.find("a", href=re.compile(r"/auth/logout(?:\?|$)")):
+            raise ValueError(
+                "Advent of Code did not accept the saved session. Update AOC_SESSION "
+                "in .env with the session cookie from your logged-in browser."
+            )
         return "Both parts of this puzzle are complete!" in response.text
+
+    def next_incomplete_day(self, last_day: int) -> int | None:
+        """Return the first day not marked complete by the signed-in account."""
+        for day in range(1, last_day + 1):
+            if not self.both_parts_complete(day):
+                return day
+        return None
 
     def get_puzzle_page(self, day: int) -> PuzzlePage:
         response = self._client.get(f"/{self.year}/day/{day}")
