@@ -14,7 +14,7 @@ def _part1_workflow(*, year: str, day: str, submit_p1: str) -> str:
         f'1. `meta` → confirm `"day": {day}` and `"year": {year}` → `puzzle 1`.\n'
         "2. Note the Part 1 example input and expected answer.\n"
         f"3. Implement `part1.py` in `solutions/{year}/{day}/`.\n"
-        f"4. Run the solve loop for Part 1. {submit_p1}\n"
+        f"4. Validate every Part 1 example as described above. {submit_p1}\n"
     )
 
 
@@ -46,27 +46,23 @@ def render_prompt(*, retry_note: str = "") -> int:
     if dry_run:
         dry_section = (
             "## Dry run mode\n\n"
-            "Do **not** call `submit`. Solve Part 1 only and verify it against the puzzle example. "
-            "Leave `part2` as `raise NotImplementedError(...)`."
+            "Do **not** call `submit`. Solve and verify Part 1 only. Do not create or modify `part2.py`."
         )
         submit_p1 = "Stop after the Part 1 example passes (dry run — do not submit)."
         part1_workflow = _part1_workflow(year=year, day=day, submit_p1=submit_p1)
     else:
         dry_section = ""
         submit_p1 = (
-            "Call `submit 1` and **loop** until it succeeds (`OK part 1 accepted`). "
-            "On WRONG, fix or optimize, re-check the example, then retry. "
+            "Call `submit 1` once. If accepted, continue. If WRONG, follow the submission stopping rules. "
             "Do not proceed to Part 2 until Part 1 is accepted."
         )
         part1_workflow = _part1_workflow(year=year, day=day, submit_p1=submit_p1)
 
         submit_p2 = (
-            "Call `submit 2` and **loop** until it succeeds (`OK part 2 accepted`). "
-            "On WRONG, fix or optimize, re-check the example, then retry."
+            "Call `submit 2` once. If accepted, stop. If WRONG, follow the submission stopping rules."
         )
         submit_p2_finale = (
-            "Call `submit 2` and **loop** until it succeeds (`OK part 2 accepted`) "
-            "to claim the final star."
+            "Call `submit 2` once to claim the final star. If WRONG, follow the submission stopping rules."
         )
 
         year_int, day_int = int(year), int(day)
@@ -92,7 +88,7 @@ def render_prompt(*, retry_note: str = "") -> int:
                 '5. `refresh` → confirm `meta` shows `"has_part2": true` → `puzzle 2`.\n'
                 "6. Note the Part 2 example input and expected answer.\n"
                 "7. Implement `part2.py` (keep part1 working).\n"
-                f"8. Run the solve loop for Part 2. {submit_p2}\n"
+                f"8. Validate every Part 2 example, then follow the submission rule. {submit_p2}\n"
             )
 
     template = PROMPT_TEMPLATE.read_text(encoding="utf-8")
