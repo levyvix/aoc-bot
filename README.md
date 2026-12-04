@@ -1,133 +1,122 @@
 # aoc-bot
 
-Autonomous [Advent of Code](https://adventofcode.com/) solver. A **Cursor agent** runs in GitHub Actions, uses the `aoc` CLI to fetch puzzles and submit answers, then CI verifies and commits solutions.
+Solve Advent of Code puzzles locally with [OpenCode](https://opencode.ai/). The default command checks the signed-in AoC account and solves its first released day that is not complete yet. It fetches the puzzle, asks OpenCode to write the solution, submits the answers, and checks the result. It does not run GitHub Actions or push commits automatically.
 
-Requires **Python ≥ 3.12**. Install dependencies with [uv](https://docs.astral.sh/uv/).
+Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and the OpenCode CLI.
 
-## How it works
+## First-time setup
 
-```mermaid
-sequenceDiagram
-    participant CI as GitHub Actions
-    participant Agent as Cursor agent
-    participant CLI as aoc CLI
+1. Install OpenCode and start it in this repository:
 
-    CI->>CLI: solve-day / replay-year
-    CLI->>Agent: render-prompt → run-agent (retries)
-    Agent->>CLI: meta / puzzle / submit / refresh
-    CLI->>CLI: verify → AoC stars check → push
-```
+   ```bash
+   opencode
+   ```
 
-The agent owns the solve loop. After each attempt, `aoc verify` checks that solution files exist. Unless `AOC_DRY_RUN` is set, the pipeline also checks that adventofcode.com shows both parts complete, retrying up to `AOC_SOLVE_ATTEMPTS` times (default 3) before failing.
+2. OpenCode's included free models are available without connecting an account. If you want a model from another provider, connect that provider in OpenCode with `/connect` first. See [OpenCode providers](https://opencode.ai/docs/providers).
 
-## CLI
+3. Follow [the session-cookie guide](#get-your-advent-of-code-session-cookie) below.
 
-```bash
-uv sync
-uv run aoc --help
-```
+4. Install the project dependencies:
 
-### Agent toolkit (used by the Cursor agent)
+   ```bash
+   uv sync
+   ```
 
-| Command | Purpose |
-|---------|---------|
-| `prepare` | Fetch input + puzzle text from AoC |
-| `puzzle 1\|2` | Print puzzle description |
-| `submit 1\|2` | Run solution on real input and submit to adventofcode.com |
-| `refresh` | Re-fetch page after Part 1 unlocks Part 2 |
-| `meta` | Show day/year/status from `.aoc/meta.json` |
-| `input-path` | Print path to `.aoc/input.txt` |
-| `assert-day` | Exit 1 if `.aoc/meta.json` ≠ `AOC_YEAR`/`AOC_DAY` |
-| `check-day` | Exit 0 if the day is already solved (`--files-only` skips AoC fetch) |
+## Get your Advent of Code session cookie
 
-### Pipeline commands
+The bot uses the `session` cookie from your Advent of Code browser login to read your account progress, fetch your personalized input, and submit answers.
 
-| Command | Purpose |
-|---------|---------|
-| `render-prompt` | Write the agent prompt to `.aoc/prompt.md` |
-| `run-agent` | Run the Cursor agent against the prompt |
-| `verify` | Post-agent check (`assert-day` + solution files exist) |
-| `push` | Commit and push `solutions/YEAR/DAY/` |
-| `solve-day` | Full pipeline (see below) |
-| `replay-year` | Run the solve pipeline for a day range sequentially |
+1. Sign in to [adventofcode.com](https://adventofcode.com) in your browser.
+2. Open the browser developer tools. Usually press **F12** or **Ctrl+Shift+I**.
+3. Find the site's cookies:
+   - **Chrome or Edge:** open **Application** → **Storage** → **Cookies** → `https://adventofcode.com`.
+   - **Firefox:** open **Storage** → **Cookies** → `https://adventofcode.com`.
+4. Find the row named `session`. Copy the **Value** field only. Do not include the text `session=`.
+5. In the project folder, open `.env` in a text editor and add this line, replacing the placeholder with the copied value:
 
-`solve-day` runs: **prepare → render-prompt → run-agent → verify → (AoC stars check) → push**, with retries when verify fails or stars are missing. Days past the event finale (day 12 for 2025+, day 25 before) exit successfully without work.
+   ```dotenv
+   AOC_SESSION=PASTE_THE_VALUE_HERE
+   ```
 
-`replay-year` skips days that are already fully solved (AoC stars), runs `git pull --rebase` before each day when committing, and caps the end day to the event finale.
+6. Save the file. On Linux or macOS, restrict it to your user:
 
-## Setup
+   ```bash
+   chmod 600 .env
+   ```
 
-### Secrets
+`.env` is ignored by Git. Treat the cookie like a password: don't paste it into chat, screenshots, issues, or commits. If the bot says the session is invalid, sign in to Advent of Code again, copy the current `session` value, and replace the old value in `.env`.
 
-| Secret | Description |
-|--------|-------------|
-| `AOC_SESSION` | AoC `session` cookie |
-| `CURSOR_API_KEY` | [Cursor Dashboard → API Keys](https://cursor.com/dashboard) |
+## Daily use
 
-### Repository variables (optional)
-
-Set under **Settings → Secrets and variables → Actions → Variables**:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `AOC_YEAR` | `2026` in CI | Event year for scheduled solves |
-| `CURSOR_MODEL` | `composer-2.5` | Model for `run-agent` |
-
-### Environment variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `AOC_YEAR` | current year | Event year |
-| `AOC_DAY` | today in US Eastern (December only) | Puzzle day |
-| `AOC_DRY_RUN` | — | Part 1 only: skip submit; agent must pass the puzzle example |
-| `AOC_SKIP_COMMIT` | — | Skip `push` in `solve-day` / `replay-year` |
-| `AOC_SOLVE_ATTEMPTS` | `3` | Max agent retries per day |
-| `AOC_START_DAY` | `1` | First day for `replay-year` |
-| `AOC_END_DAY` | event finale day | Last day for `replay-year` |
-| `CURSOR_MODEL` | `composer-2.5` | Model for `run-agent` |
-| `AGENT_TIMEOUT_SECONDS` | `1800` | Cursor agent timeout |
-
-### Event length
-
-| Years | Last puzzle day |
-|-------|-----------------|
-| 2025 and later | 12 (finale star, no real Part 2 puzzle) |
-| 2024 and earlier | 25 |
-
-Scheduled runs after the finale day exit cleanly (no failed workflow).
-
-### Workflows
-
-- **[solve.yml](.github/workflows/solve.yml)** — Dec 1–25 at 05:00 UTC (midnight US Eastern) + manual dispatch. Uses `vars.AOC_YEAR` when set.
-- **[test-replay.yml](.github/workflows/test-replay.yml)** — single-day replay test (`dry_run` defaults to true, never commits)
-- **[replay-year.yml](.github/workflows/replay-year.yml)** — full year replay (default year 2021, days 1–25)
-
-## Local usage
+Run:
 
 ```bash
-uv sync
-export AOC_SESSION="..."
-export AOC_YEAR=2025 AOC_DAY=1
-
-uv run aoc prepare
-uv run aoc puzzle 1
-
-# Full autonomous pipeline (requires Cursor CLI: curl https://cursor.com/install | bash)
-export CURSOR_API_KEY="..."
-uv run aoc solve-day --skip-commit
+uv run aoc
 ```
 
-## Solution layout
+The first run lists the models available in OpenCode and asks you to choose one. This includes free models and any models from providers you connected. The choice is saved in the ignored `.aoc/config.json` file and reused on later runs. To choose another model, run:
 
-```
-solutions/
-  2025/
-    1/
-      part1.py   # def solve(data: str) -> str
-      part2.py
+```bash
+uv run aoc model
 ```
 
-## Security
+The solver checks the AoC calendar for the selected year and picks the earliest released day without both stars. For example, on day 4, if days 1 is complete and day 2 is not, it starts day 2. It also resumes a day where Part 1 is complete but Part 2 is still pending.
 
-- `AOC_SESSION` is only in CI env — the agent must use `aoc submit`, not curl.
-- `.cursor/cli.json` allows `uv`/`aoc`/`python`/`sleep`; denies `git`, `curl`, `.env` access.
+To solve every incomplete day in the year in one run:
+
+```bash
+uv run aoc batch
+```
+
+For a past year, this goes through the whole event and skips days that already have both stars on your account. For the current year, it stops at the latest puzzle released so far. You can also choose a year or day range:
+
+```bash
+uv run aoc batch --year 2024
+uv run aoc batch --year 2024 --start 10 --end 25
+```
+
+Batch runs use the saved OpenCode model for each puzzle and continue in order. They stop if a puzzle cannot be solved or submitted, so you can fix the issue and run the same command again; completed days will be skipped.
+
+To solve a different year, set `AOC_YEAR`:
+
+```bash
+AOC_YEAR=2024 uv run aoc
+```
+
+To target one specific day instead of choosing from account progress:
+
+```bash
+AOC_YEAR=2025 AOC_DAY=3 uv run aoc
+```
+
+The project does not commit or push solutions by default. Add `--push` to explicitly commit and push the completed solution to the current Git branch:
+
+```bash
+uv run aoc solve-day --push
+```
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `uv run aoc` | Solve the next incomplete released day for the current year |
+| `uv run aoc solve-day` | Same as the default command |
+| `uv run aoc batch` | Solve all incomplete released days in the current year |
+| `uv run aoc model` | Choose and save an OpenCode model |
+| `uv run aoc batch --year 2021 --start 1 --end 25` | Solve a selected range sequentially |
+| `uv run aoc prepare` | Fetch the selected year's/day's puzzle into `.aoc/` |
+| `uv run aoc puzzle 1` | Print the fetched Part 1 puzzle |
+| `uv run aoc submit 1` | Run the local solution and submit its answer |
+
+Use `uv run aoc --help` for the full command list. Set `AOC_DRY_RUN=true` to solve and check only Part 1's example without submitting. Set `OPENCODE_MODEL` to temporarily override the saved model.
+
+## Solution files
+
+Solutions are written to `solutions/YEAR/DAY/part1.py` and `part2.py`. Each file must define:
+
+```python
+def solve(data: str) -> str:
+    ...
+```
+
+The agent checks each puzzle example before submitting. AoC's session cookie stays in the local ignored `.env` file; do not commit it.
