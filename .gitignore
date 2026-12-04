@@ -10,3 +10,5 @@ inputs/
 *.egg-info/
 dist/
 build/
+# Keep solution files local instead of storing them in this repository.
+solutions/
