@@ -49,9 +49,12 @@ Read the full description for the current part. Test every explicit example inpu
 
 Run each sample through the real `solve(data)` function from its solution file. Load `partN.py` by file path with `importlib.util.spec_from_file_location` (these solution files are not Python packages). Use a temporary test script or input file so quotes and multiline text are passed without changing the sample. Compare the returned string exactly with the expected answer. Fix failures and rerun all examples before proceeding. Never submit a part whose examples fail.
 
+Some examples use different calibration values, coordinates, keys, or other constants from the real puzzle input. Keep such values configurable so the real `solve(data)` can be exercised with the example's settings, then ensure the default settings used by `submit N` match the real puzzle description. A hand-written assertion that bypasses `solve(data)` does not validate the solution.
+
 ## Submission and stopping rules
 
 - Submit each part only after all its examples pass. Never resubmit an already accepted part.
+- If `submit N` fails while computing the local answer (before Advent of Code returns a submission result), treat it as a solver error: inspect the traceback/message, fix the code, and rerun the examples. Do not describe this as a rejected answer.
 - If AoC says `WRONG`, read its feedback and identify a concrete likely cause before changing code. Re-run every example after a change. Allow at most one retry, and only after a specific code change; if that retry is rejected, stop and report the feedback.
 - Respect any wait time in AoC feedback. The CLI handles the normal submission cooldown; do not work around it with another request.
 - Do not search for or use another person's full input or answer. Solve from the puzzle text and examples; use public explanations only if you are genuinely stuck, and verify the reasoning yourself.

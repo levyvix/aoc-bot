@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,14 +22,33 @@ def day_already_solved() -> bool:
     return toolkit.day_complete_on_site() == 0
 
 
-def _aoc_incomplete_retry_note() -> str:
+def _aoc_incomplete_retry_note(output: Path) -> str:
+    """Give a retry the previous failure and avoid repeating accepted work."""
+    log = output.read_text(encoding="utf-8") if output.exists() else ""
+    accepted = sorted(set(re.findall(r"OK part (\d+) accepted", log)))
+    accepted_note = (
+        f"Part(s) {', '.join(accepted)} already printed `OK part N accepted`; "
+        "leave those solutions alone and do not submit them again. "
+        if accepted
+        else "No accepted part is recorded in the previous agent log. "
+    )
+    tail = log.strip()[-2400:]
+    failure_context = (
+        f"\n\nPrevious agent output (ending):\n```text\n{tail}\n```"
+        if tail
+        else ""
+    )
     return (
-        "## Both parts must be submitted on adventofcode.com\n\n"
-        "The last run ended before both stars were earned. "
-        "Verify each part against the puzzle example, then use "
-        "`uv run aoc submit` until part 1 and part 2 "
-        "each print `OK part N accepted`. If stuck, search Reddit "
-        "(r/adventofcode) for tips. Do not stop until both are accepted."
+        "## Previous attempt did not earn all required stars\n\n"
+        f"{accepted_note}Inspect the previous output below, identify the precise "
+        "reason the remaining part failed, and fix that solution. Validate its "
+        "examples by calling the actual `solve(data)` function. If an example "
+        "uses calibration values or other constants different from the real "
+        "input, make those values configurable for the example and preserve the "
+        "real puzzle values for submission. Do not repeat a submission that "
+        "failed locally before reaching Advent of Code. Continue only with the "
+        "unaccepted part, and report the exact blocker if it cannot be completed."
+        f"{failure_context}"
     )
 
 
@@ -89,7 +109,7 @@ def run_solve_attempts(
             )
             return 1
 
-        retry_note = _aoc_incomplete_retry_note()
+        retry_note = _aoc_incomplete_retry_note(output)
         print("==> AoC missing stars — re-running agent", flush=True)
 
     return 1
