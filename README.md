@@ -75,7 +75,7 @@ uv run aoc batch --year 2024
 uv run aoc batch --year 2024 --start 10 --end 25
 ```
 
-Batch runs use the saved OpenCode model for each puzzle and continue in order. They stop if a puzzle cannot be solved or submitted, so you can fix the issue and run the same command again; completed days will be skipped.
+Batch runs use the saved OpenCode model for each puzzle and continue in order. If a part is not accepted, the bot resumes the same OpenCode session so the agent can debug from its earlier work instead of starting a fresh conversation. It allows up to 50 continuation turns by default; set `AOC_SOLVE_ATTEMPTS` to change that limit. A day still stops if the agent reaches that limit without earning both stars; completed days will be skipped.
 
 To solve a different year, set `AOC_YEAR`:
 
