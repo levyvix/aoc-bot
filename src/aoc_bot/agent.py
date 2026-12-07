@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
+from typing import Callable
 
 from aoc_bot.artifacts import ARTIFACT_DIR
 
@@ -15,12 +16,46 @@ DEFAULT_AGENT_TIMEOUT_SECONDS = 1800
 MODEL_CONFIG = ARTIFACT_DIR / "config.json"
 
 
-def _agent_command(prompt: str, model: str | None) -> list[str]:
+def _agent_command(
+    prompt: str,
+    model: str | None,
+    *,
+    session_id: str | None = None,
+    track_session: bool = False,
+) -> list[str]:
     command = ["opencode", "run", "--auto"]
+    if track_session:
+        command.extend(["--format", "json"])
+    if session_id:
+        command.extend(["--session", session_id])
     if model:
         command.extend(["--model", model])
     command.append(prompt)
     return command
+
+
+def _render_json_event(line: str) -> list[str] | None:
+    """Turn OpenCode's JSONL events into a readable, retainable transcript."""
+    try:
+        event = json.loads(line)
+    except json.JSONDecodeError:
+        return None
+
+    kind = event.get("type")
+    part = event.get("part", {})
+    if kind == "text":
+        return [str(part.get("text", ""))]
+    if kind == "tool_use":
+        state = part.get("state", {})
+        title = state.get("title") or part.get("tool") or "tool"
+        content = [f"→ {title}"]
+        output = state.get("output")
+        if output:
+            content.append(str(output).rstrip())
+        return content
+    if kind == "error":
+        return [f"ERROR: {event.get('error', event)}"]
+    return []
 
 
 def _available_models() -> list[str]:
@@ -121,6 +156,8 @@ def run_agent(
     prompt_file: Path | None = None,
     output_file: Path | None = None,
     model: str | None = None,
+    session_id: str | None = None,
+    session_id_callback: Callable[[str], None] | None = None,
 ) -> int:
     year = os.environ.get("AOC_YEAR")
     day = os.environ.get("AOC_DAY")
@@ -149,7 +186,13 @@ def run_agent(
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    command = _agent_command(prompt, model_name)
+    track_session = session_id is not None or session_id_callback is not None
+    command = _agent_command(
+        prompt,
+        model_name,
+        session_id=session_id,
+        track_session=track_session,
+    )
     model_label = f", model={model_name}" if model_name else ""
     print(
         f"==> OpenCode agent ({year} day {day}{model_label})",
@@ -160,7 +203,8 @@ def run_agent(
     timeout = int(timeout_raw) if timeout_raw else DEFAULT_AGENT_TIMEOUT_SECONDS
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with output_path.open("w", encoding="utf-8") as output_handle:
+    mode = "a" if session_id else "w"
+    with output_path.open(mode, encoding="utf-8") as output_handle:
         process = subprocess.Popen(
             [executable, *command[1:]],
             stdout=subprocess.PIPE,
@@ -172,9 +216,25 @@ def run_agent(
 
         def copy_output() -> None:
             for line in process.stdout:
-                sys.stdout.write(line)
-                sys.stdout.flush()
-                output_handle.write(line)
+                if track_session:
+                    try:
+                        event = json.loads(line)
+                    except json.JSONDecodeError:
+                        event = None
+                    found_session_id = event.get("sessionID") if isinstance(event, dict) else None
+                    if found_session_id and session_id_callback:
+                        session_id_callback(str(found_session_id))
+                    rendered = _render_json_event(line)
+                    output_lines = rendered if rendered is not None else [line.rstrip("\n")]
+                    for output_line in output_lines:
+                        if output_line:
+                            sys.stdout.write(output_line + "\n")
+                            sys.stdout.flush()
+                            output_handle.write(output_line + "\n")
+                else:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    output_handle.write(line)
 
         reader = threading.Thread(target=copy_output, daemon=True)
         reader.start()

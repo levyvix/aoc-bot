@@ -55,11 +55,12 @@ Some examples use different calibration values, coordinates, keys, or other cons
 
 - Submit each part only after all its examples pass. Never resubmit an already accepted part.
 - If `submit N` fails while computing the local answer (before Advent of Code returns a submission result), treat it as a solver error: inspect the traceback/message, fix the code, and rerun the examples. Do not describe this as a rejected answer.
-- If AoC says `WRONG`, read its feedback and identify a concrete likely cause before changing code. Re-run every example after a change. Allow at most one retry, and only after a specific code change; if that retry is rejected, stop and report the feedback.
+- If AoC says `WRONG`, read its feedback and identify a concrete likely cause before changing code. Re-run every example after a change, then submit the corrected answer again. Keep investigating and iterating in this session until the required parts are accepted or no meaningful next step remains. Never resubmit an already accepted part.
+- Do not stop after one failed algorithm or a local solver exception. Inspect the evidence, test assumptions against the full input structure, and try a materially different approach when the current one is stuck. Report a blocker only after explaining what you tried and why no valid next step remains.
 - Respect any wait time in AoC feedback. The CLI handles the normal submission cooldown; do not work around it with another request.
 - Do not search for or use another person's full input or answer. Solve from the puzzle text and examples; use public explanations only if you are genuinely stuck, and verify the reasoning yourself.
 
 {{PART1_WORKFLOW}}
 {{PART2_WORKFLOW}}
 
-Follow the generated part workflows in order. Stop when the required part(s) are accepted, or when a stopping rule applies. Summarize the files changed, example checks, submission results, and any blocker. Do not claim acceptance unless the CLI reports it.
+Follow the generated part workflows in order. The bot keeps continuations in the same OpenCode session, so retain the existing context and continue from the latest failure. Stop when the required part(s) are accepted, or when no meaningful next step remains. Summarize the files changed, example checks, submission results, and any blocker. Do not claim acceptance unless the CLI reports it.

@@ -14,7 +14,7 @@ from aoc_bot.git_push import push_solutions
 from aoc_bot.prompt import render_prompt
 from aoc_bot import toolkit
 
-DEFAULT_SOLVE_ATTEMPTS = 3
+DEFAULT_SOLVE_ATTEMPTS = 50
 
 
 def day_already_solved() -> bool:
@@ -73,17 +73,33 @@ def run_solve_attempts(
     max_attempts = int(os.environ.get("AOC_SOLVE_ATTEMPTS", str(DEFAULT_SOLVE_ATTEMPTS)))
     dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
     retry_note = ""
+    session_id: str | None = None
 
     for attempt in range(1, max_attempts + 1):
         if attempt > 1:
-            print(f"==> Solve attempt {attempt}/{max_attempts}", flush=True)
+            print(
+                f"==> Continuing OpenCode session (turn {attempt}/{max_attempts})",
+                flush=True,
+            )
 
         if render_prompt(retry_note=retry_note) != 0:
             return 1
         if toolkit.assert_day() != 0:
             return 1
 
-        agent_rc = run_agent(output_file=output, model=model)
+        session_id_box = [session_id]
+
+        def remember_session(found: str) -> None:
+            if session_id_box[0] is None:
+                session_id_box[0] = found
+
+        agent_rc = run_agent(
+            output_file=output,
+            model=model,
+            session_id=session_id,
+            session_id_callback=remember_session,
+        )
+        session_id = session_id_box[0]
         if agent_rc != 0:
             print(
                 f"WARN: agent exited {agent_rc} — checking results anyway",
@@ -92,6 +108,13 @@ def run_solve_attempts(
 
         if toolkit.verify() != 0:
             if attempt >= max_attempts:
+                return 1
+            if session_id is None:
+                print(
+                    "ERROR: OpenCode did not report a session ID; "
+                    "cannot continue in the same session",
+                    file=sys.stderr,
+                )
                 return 1
             retry_note = _verify_retry_note()
             continue
@@ -109,8 +132,15 @@ def run_solve_attempts(
             )
             return 1
 
+        if session_id is None:
+            print(
+                "ERROR: OpenCode did not report a session ID; "
+                "cannot continue in the same session",
+                file=sys.stderr,
+            )
+            return 1
         retry_note = _aoc_incomplete_retry_note(output)
-        print("==> AoC missing stars — re-running agent", flush=True)
+        print("==> AoC missing stars — continuing the same agent session", flush=True)
 
     return 1
 
