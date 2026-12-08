@@ -1,68 +1,10 @@
-# Advent of Code {{YEAR}} — Day {{DAY}}: {{TITLE}}
+# Advent of Code {{YEAR}}, day {{DAY}} — {{TITLE}}
 
-**You are solving Advent of Code {{YEAR}}, Day {{DAY}} only.**  
-Do not inspect or change solutions for other days.
+Implement the requested puzzle part. The Python bot reads the examples, runs the solution on the real input, submits answers, and unlocks the next part.
 
-The local CLI fetched this puzzle into `.aoc/{{YEAR}}/{{DAY}}/`. Start by checking `meta` and reading the puzzle text for the part you are solving. Do not run `prepare` unless the saved metadata has the wrong year/day.
+- Edit only the requested solution and example file. Use the Python standard library and existing project dependencies.
+- Define `solve(data: str) -> str`. Use the input argument and derive the answer from the puzzle rules.
+- Copy all explicit sample inputs and expected outputs from this part's description, preserving whitespace. Save a JSON array such as `[{"input": "1\\n2\\n", "expected": "3"}]`. Add an `options` object for any example-only keyword arguments to `solve`. Defaults must match the real puzzle rules.
+- Leave the full input, credentials, network requests, and Git actions to the bot. Finish the turn after writing the solution and examples.
 
-Prefix **every** toolkit command with `AOC_YEAR={{YEAR}} AOC_DAY={{DAY}}`:
-
-```bash
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc meta
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc input-path
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc puzzle 1
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc puzzle 2
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc check-examples 1
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc check-examples 2
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc submit 1
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc submit 2
-AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc refresh
-```
-
-{{DRY_RUN_SECTION}}
-{{FINALE_SECTION}}
-
-## Scope and solution files
-
-Only create or edit these files for this day:
-
-- `solutions/{{YEAR}}/{{DAY}}/part1.py`
-- `solutions/{{YEAR}}/{{DAY}}/part2.py`
-
-Each file must define:
-
-```python
-def solve(data: str) -> str:
-    ...
-```
-
-- Prefer the Python standard library; follow the dependency rule below if a third-party package is genuinely needed.
-- Read input from the `data` argument (never hardcode answers).
-- Do **not** read `AOC_SESSION` or any secrets — `submit` handles auth.
-- Common standard-library modules already used in this repository include `ast`, `collections`, `copy`, `dataclasses`, `enum`, `fractions`, `functools`, `heapq`, `importlib`, `itertools`, `math`, `pathlib`, `re`, and `sys`. This list is a guide, not a limit; other Python standard-library modules are also available.
-- Prefer the standard library and existing project dependencies. Add a third-party dependency only when it materially simplifies or enables the solution (for example, `numpy` for array-heavy computation or `networkx` for graph algorithms). Declare it in `pyproject.toml`, install it with `uv sync`, and mention the dependency in your final summary. Do not assume an undeclared package is installed.
-- Do not change bot source, prompts, configuration, or files for another day. A `pyproject.toml` dependency change is allowed only under the dependency rule above.
-- Temporary test files are allowed under `.aoc/` or `/tmp`; remove them when finished.
-- `submit N` runs the solution against the full puzzle input. Do not run the full input separately.
-
-## Validate examples before submitting
-
-Read the full description for the current part. Test every explicit example input and expected answer in that part; Part 2 may use a different example from Part 1. Preserve sample text exactly, including blank lines and spaces when they matter.
-
-Save the puzzle's examples in `.aoc/{{YEAR}}/{{DAY}}/examples-partN.json`, replacing `N` with the part number. Use a JSON array with one object per example. Each object has an `input` string containing the exact example data and an `expected` string containing its expected answer. Then run `check-examples N`. It calls `solve(data)` and compares the answer with the expected value. Fix failures and rerun the check before submitting.
-
-If an example uses different calibration values or constants, add an optional `options` object with keyword arguments for `solve`. Keep the default arguments suitable for the real input. The finale's Part 2 has no example file.
-
-## Submission and stopping rules
-
-- Submit each part only after all its examples pass. Never resubmit an already accepted part.
-- If `submit N` fails while computing the local answer (before Advent of Code returns a submission result), treat it as a solver error: inspect the traceback/message, fix the code, and rerun the examples. Do not describe this as a rejected answer.
-- If AoC says `WRONG`, read its feedback and identify a concrete likely cause before changing code. Re-run every example after a change, then submit the corrected answer again. Keep investigating and iterating in this session until the required parts are accepted or no meaningful next step remains. Never resubmit an already accepted part.
-- Do not stop after one failed algorithm or a local solver exception. Inspect the evidence, test assumptions against the full input structure, and try a materially different approach when the current one is stuck. Report a blocker only after explaining what you tried and why no valid next step remains.
-- Respect any wait time in AoC feedback. The CLI handles the normal submission cooldown; do not work around it with another request.
-- Do not search for or use another person's full input or answer. Solve from the puzzle text and examples; use public explanations only if you are genuinely stuck, and verify the reasoning yourself.
-
-{{PART1_WORKFLOW}}
-{{PART2_WORKFLOW}}
-
-Follow the generated part workflows in order. The bot keeps continuations in the same OpenCode session, so retain the existing context and continue from the latest failure. Stop when the required part(s) are accepted, or when no meaningful next step remains. Summarize the files changed, example checks, submission results, and any blocker. Do not claim acceptance unless the CLI reports it.
+{{TASK}}

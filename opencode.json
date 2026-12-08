@@ -1,5 +1,12 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "aoc": {
+      "description": "Implement one Advent of Code puzzle part and its example fixtures",
+      "mode": "primary",
+      "steps": 20
+    }
+  },
   "permissions": [
     { "action": "read", "resource": "*.env", "effect": "deny" },
     { "action": "read", "resource": "*.env.*", "effect": "deny" },

@@ -42,7 +42,8 @@ def prepare() -> int:
         page = client.get_puzzle_page(day)
 
     meta = write_artifacts(
-        settings.year, day, puzzle_input, page.part1_html, page.part2_html, page.title
+        settings.year, day, puzzle_input, page.part1_html, page.part2_html, page.title,
+        stars=page.stars,
     )
     print(json.dumps(meta, indent=2))
     return 0
@@ -79,7 +80,7 @@ def refresh() -> int:
         page = client.get_puzzle_page(day)
 
     meta = write_artifacts(
-        year, day, puzzle_input, page.part1_html, page.part2_html, page.title
+        year, day, puzzle_input, page.part1_html, page.part2_html, page.title, stars=page.stars,
     )
     if meta.get("finale"):
         print("Finale day — no Part 2 puzzle text; submit Part 2 after Part 1 to claim the last star.")
@@ -101,8 +102,7 @@ def puzzle(part: int) -> int:
         if part == 2 and load_meta(directory).get("finale"):
             print(
                 "Finale day — there is no Part 2 puzzle. "
-                'Implement part2.py with a placeholder answer (e.g. return "0"), '
-                "then submit 2 to claim the final star."
+                "Run submit 2 to claim the final star."
             )
             return 0
         print(f"ERROR: {path} not found.", file=sys.stderr)
@@ -221,13 +221,9 @@ def submit_all_parts() -> tuple[int, str]:
         print("DRY RUN — submit skipped")
         return 0, ""
 
-    parts = required_parts()
     rc, feedback = submit_part(part=1)
     if rc != 0:
         return rc, feedback
-
-    if 2 not in parts:
-        return 0, ""
 
     year, day = active_year_day()
     meta = load_meta(prepared_dir(year, day))
@@ -240,7 +236,7 @@ def submit_all_parts() -> tuple[int, str]:
 
 def check_day(*, files_only: bool = False, quiet: bool = False) -> int:
     year, day = resolve_year_day()
-    parts = required_parts()
+    parts = required_parts(year, day)
     solver = LocalSolver()
 
     for part in parts:
@@ -281,24 +277,39 @@ def day_fully_solved() -> bool:
     return both_parts_complete_on_site()
 
 
-def submit_part(*, part: int) -> tuple[int, str]:
-    """Submit one part. Returns (0, '') on success or (1, feedback) on failure."""
+def _submission_answer(year: int, day: int, part: int) -> str:
+    directory = prepared_dir(year, day)
+    if part == 2 and load_meta(directory).get("finale"):
+        return "0"
+    check_examples(part)
+    puzzle_input = (directory / "input.txt").read_text(encoding="utf-8")
+    try:
+        return LocalSolver().solve(
+            year=year,
+            day=day,
+            part=part,
+            puzzle_html="",
+            puzzle_input=puzzle_input,
+        ).answer
+    except Exception as exc:
+        raise ValueError(f"Part {part} failed on the puzzle input: {exc}") from exc
+
+
+def submit_part(*, part: int, rejected_answers: set[str] | None = None) -> tuple[int, str]:
+    """Return code 0 for acceptance, 1 for an answer to revise, or 2 for a site failure."""
     if os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}:
         print("DRY RUN — submit skipped")
         return 0, ""
 
     settings = Settings.from_env()
     year, day = active_year_day(settings)
-    directory = prepared_dir(year, day)
-    check_examples(part)
-    puzzle_input = (directory / "input.txt").read_text(encoding="utf-8")
-    answer = LocalSolver().solve(
-        year=year,
-        day=day,
-        part=part,
-        puzzle_html="",
-        puzzle_input=puzzle_input,
-    ).answer
+    try:
+        answer = _submission_answer(year, day, part)
+    except (OSError, ValueError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1, str(exc)
+    if rejected_answers is not None and answer in rejected_answers:
+        return 1, "AoC already rejected this answer. Change the solution before submitting again."
 
     with AoCClient(settings.session, year) as client:
         outcome = None
@@ -322,6 +333,8 @@ def submit_part(*, part: int) -> tuple[int, str]:
 
     feedback = outcome.feedback or f"Unexpected result for part {part}: {outcome.result.value}"
     if outcome.result == SubmitResult.WRONG:
+        if rejected_answers is not None:
+            rejected_answers.add(answer)
         print(f"WRONG answer for part {part} — fix the solution and retry", file=sys.stderr)
         return 1, feedback
 
@@ -351,11 +364,11 @@ def input_path() -> int:
 
 
 def verify() -> int:
-    parts = required_parts()
     if assert_day() != 0:
         return 1
 
     year, day = active_year_day()
+    parts = required_parts(year, day)
     solver = LocalSolver()
     for part in parts:
         path = solver.part_path(year, day, part)
