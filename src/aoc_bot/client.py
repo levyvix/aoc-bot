@@ -21,6 +21,7 @@ class SubmitResult(Enum):
     CORRECT = "correct"
     WRONG = "wrong"
     TOO_SOON = "too_soon"
+    WRONG_LEVEL = "wrong_level"
     ALREADY_COMPLETE = "already_complete"
     UNKNOWN = "unknown"
 
@@ -58,13 +59,12 @@ class AoCClient:
     def __exit__(self, *args: object) -> None:
         self.close()
 
-    def wait_for_day_unlock(self, day: int) -> None:
-        """Poll until the day's puzzle input is available."""
+    def wait_for_day_unlock(self, day: int) -> str:
+        """Poll until the day's puzzle input is available and return it."""
         deadline = time.monotonic() + MAX_UNLOCK_WAIT_SECONDS
         while time.monotonic() < deadline:
             try:
-                self.get_input(day)
-                return
+                return self.get_input(day)
             except httpx.HTTPStatusError as exc:
                 if exc.response.status_code == 404:
                     time.sleep(POLL_INTERVAL_SECONDS)
@@ -77,9 +77,8 @@ class AoCClient:
         response.raise_for_status()
         return response.text
 
-    def both_parts_complete(self, day: int) -> bool:
-        """True when the logged-in account has both stars for this day."""
-        response = self._client.get(f"/{self.year}/day/{day}")
+    def _account_page(self, path: str) -> BeautifulSoup:
+        response = self._client.get(path)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
         if not soup.find("a", href=re.compile(r"/auth/logout(?:\?|$)")):
@@ -87,14 +86,38 @@ class AoCClient:
                 "Advent of Code did not accept the saved session. Update AOC_SESSION "
                 "in .env with the session cookie from your logged-in browser."
             )
-        return "Both parts of this puzzle are complete!" in response.text
+        return soup
+
+    def _earned_stars(self, day: int) -> int:
+        page = self._account_page(f"/{self.year}/day/{day}")
+        if "Both parts of this puzzle are complete!" in page.get_text():
+            return 2
+        if page.select_one("article.day-desc#part2") or any(
+            paragraph.get_text(strip=True).startswith("Your puzzle answer was")
+            for paragraph in page.select("main p")
+        ):
+            return 1
+        return 0
+
+    def both_parts_complete(self, day: int) -> bool:
+        """True when the logged-in account has both stars for this day."""
+        return self._earned_stars(day) == 2
+
+    def completed_days(self) -> set[int]:
+        page = self._account_page(f"/{self.year}")
+        if page.select_one(".calendar") is None:
+            raise ValueError(f"Could not read the Advent of Code {self.year} calendar.")
+        complete = set()
+        for link in page.select(".calendar a.calendar-verycomplete[href]"):
+            match = re.fullmatch(rf"/{self.year}/day/(\d+)", link["href"])
+            if match:
+                complete.add(int(match.group(1)))
+        return complete
 
     def next_incomplete_day(self, last_day: int) -> int | None:
         """Return the first day not marked complete by the signed-in account."""
-        for day in range(1, last_day + 1):
-            if not self.both_parts_complete(day):
-                return day
-        return None
+        complete = self.completed_days()
+        return next((day for day in range(1, last_day + 1) if day not in complete), None)
 
     def get_puzzle_page(self, day: int) -> PuzzlePage:
         response = self._client.get(f"/{self.year}/day/{day}")
@@ -144,10 +167,13 @@ class AoCClient:
         if "that's not the right answer" in body_lower:
             hint = feedback or f"Answer {answer!r} was rejected by Advent of Code."
             return SubmitOutcome(SubmitResult.WRONG, hint)
-        if "you don't seem to be solving the right level" in body_lower:
-            return SubmitOutcome(SubmitResult.ALREADY_COMPLETE, feedback)
-        if "did you already complete it" in body_lower:
-            return SubmitOutcome(SubmitResult.ALREADY_COMPLETE, feedback)
+        if (
+            "you don't seem to be solving the right level" in body_lower
+            or "did you already complete it" in body_lower
+        ):
+            if self._earned_stars(day) >= part:
+                return SubmitOutcome(SubmitResult.ALREADY_COMPLETE, feedback)
+            return SubmitOutcome(SubmitResult.WRONG_LEVEL, feedback)
         if "both parts of this puzzle are complete" in body_lower:
             return SubmitOutcome(SubmitResult.ALREADY_COMPLETE, feedback)
         if is_finale_day(self.year, day) and part == 2:
@@ -170,6 +196,7 @@ class AoCClient:
                     "too high",
                     "too low",
                     "already complete",
+                    "solving the right level",
                     "right answer",
                 )
             ):

@@ -1,6 +1,6 @@
 # aoc-bot
 
-Solve Advent of Code puzzles locally with [OpenCode](https://opencode.ai/). The default command checks the signed-in AoC account and solves its first released day that is not complete yet. It fetches the puzzle, asks OpenCode to write the solution, submits the answers, and checks the result. It does not run GitHub Actions or push commits automatically.
+Solve Advent of Code puzzles locally with [OpenCode](https://opencode.ai/). The default command checks the signed-in AoC account and solves its first released day that is not complete yet. It fetches the puzzle, asks OpenCode to write the solution, submits the answers, and checks the result. Solution files stay local in the Git-ignored `solutions/` directory.
 
 Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and the OpenCode CLI.
 
@@ -89,12 +89,6 @@ To target one specific day instead of choosing from account progress:
 AOC_YEAR=2025 AOC_DAY=3 uv run aoc
 ```
 
-The project does not commit or push solutions by default. Add `--push` to explicitly commit and push the completed solution to the current Git branch:
-
-```bash
-uv run aoc solve-day --push
-```
-
 ## Commands
 
 | Command | Purpose |
@@ -104,11 +98,12 @@ uv run aoc solve-day --push
 | `uv run aoc batch` | Solve all incomplete released days in the current year |
 | `uv run aoc model` | Choose and save an OpenCode model |
 | `uv run aoc batch --year 2021 --start 1 --end 25` | Solve a selected range sequentially |
-| `uv run aoc prepare` | Fetch the selected year's/day's puzzle into `.aoc/` |
+| `uv run aoc prepare` | Fetch the puzzle into `.aoc/YEAR/DAY/` |
 | `uv run aoc puzzle 1` | Print the fetched Part 1 puzzle |
-| `uv run aoc submit 1` | Run the local solution and submit its answer |
+| `uv run aoc check-examples 1` | Run the local solution on the Part 1 examples |
+| `uv run aoc submit 1` | Check the examples, then run the solution on the puzzle input and submit its answer |
 
-Use `uv run aoc --help` for the full command list. Set `AOC_DRY_RUN=true` to solve and check only Part 1's example without submitting. Set `OPENCODE_MODEL` to temporarily override the saved model.
+Use `uv run aoc --help` for the full command list. Set `AOC_DRY_RUN=true` to solve and check only Part 1's example without submitting or pushing. Set `OPENCODE_MODEL` to temporarily override the saved model.
 
 ## Solution files
 
@@ -119,4 +114,12 @@ def solve(data: str) -> str:
     ...
 ```
 
-The agent checks each puzzle example before submitting. AoC's session cookie stays in the local ignored `.env` file; do not commit it.
+The agent records the example inputs and expected answers in `.aoc/YEAR/DAY/examples-part1.json` and `examples-part2.json`. When writing a solution by hand, save its examples in the same format:
+
+```json
+[{"input": "1\n2\n", "expected": "3"}]
+```
+
+Add an optional `options` object to pass keyword arguments to `solve` for an example. Run `uv run aoc check-examples 1` to verify Part 1 locally. Part 2 of the event finale skips the example check.
+
+Run the bot's test suite with `uv run python -m unittest discover -s tests`.

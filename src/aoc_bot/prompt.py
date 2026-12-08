@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 import os
-import sys
 
-from aoc_bot.artifacts import ARTIFACT_DIR, PROMPT_OUTPUT, PROMPT_TEMPLATE
+from aoc_bot.artifacts import (
+    PROMPT_TEMPLATE, active_year_day, day_dir, load_meta, prepared_dir, write_text,
+)
 from aoc_bot.config import is_finale_day
 
 
@@ -21,27 +21,12 @@ def _part1_workflow(*, year: str, day: str, submit_p1: str) -> str:
 def render_prompt(*, retry_note: str = "") -> int:
     dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
 
-    year = os.environ.get("AOC_YEAR", "2026")
-    day = os.environ.get("AOC_DAY", "1")
-    title = "Advent of Code"
+    year_int, day_int = active_year_day()
+    year, day = str(year_int), str(day_int)
+    metadata = load_meta(prepared_dir(year_int, day_int))
+    title = metadata.get("title", "Advent of Code")
     finale_section = ""
     part2_workflow = ""
-
-    if (ARTIFACT_DIR / "meta.json").exists():
-        meta = json.loads((ARTIFACT_DIR / "meta.json").read_text(encoding="utf-8"))
-        if not os.environ.get("AOC_YEAR"):
-            year = str(meta["year"])
-        if not os.environ.get("AOC_DAY"):
-            day = str(meta["day"])
-        meta_year, meta_day = int(meta["year"]), int(meta["day"])
-        if int(year) == meta_year and int(day) == meta_day:
-            title = meta.get("title", title)
-        else:
-            print(
-                f"WARNING: meta.json is {meta_year} day {meta_day} "
-                f"but prompt targets {year} day {day} — run prepare first",
-                file=sys.stderr,
-            )
 
     if dry_run:
         dry_section = (
@@ -57,6 +42,12 @@ def render_prompt(*, retry_note: str = "") -> int:
             "Do not proceed to Part 2 until Part 1 is accepted."
         )
         part1_workflow = _part1_workflow(year=year, day=day, submit_p1=submit_p1)
+        if metadata.get("has_part2"):
+            part1_workflow = (
+                "## Part 1 already accepted\n\n"
+                "Keep the existing Part 1 solution. If the file is missing, implement and "
+                "validate it locally. Continue with Part 2 without submitting Part 1 again.\n"
+            )
 
         submit_p2 = (
             "Call `submit 2` once. If accepted, stop. If WRONG, follow the submission stopping rules."
@@ -65,7 +56,6 @@ def render_prompt(*, retry_note: str = "") -> int:
             "Call `submit 2` once to claim the final star. If WRONG, follow the submission stopping rules."
         )
 
-        year_int, day_int = int(year), int(day)
         if is_finale_day(year_int, day_int):
             finale_section = (
                 "## Finale day\n\n"
@@ -83,9 +73,13 @@ def render_prompt(*, retry_note: str = "") -> int:
                 f"8. {submit_p2_finale}\n"
             )
         else:
+            open_part2 = (
+                "5. Run `puzzle 2`.\n"
+                if metadata.get("has_part2")
+                else '5. `refresh` → confirm `meta` shows `"has_part2": true` → `puzzle 2`.\n'
+            )
             part2_workflow = (
-                "## Part 2 workflow\n\n"
-                '5. `refresh` → confirm `meta` shows `"has_part2": true` → `puzzle 2`.\n'
+                f"## Part 2 workflow\n\n{open_part2}"
                 "6. Note the Part 2 example input and expected answer.\n"
                 "7. Implement `part2.py` (keep part1 working).\n"
                 f"8. Validate every Part 2 example, then follow the submission rule. {submit_p2}\n"
@@ -103,9 +97,10 @@ def render_prompt(*, retry_note: str = "") -> int:
         .replace("{{PART2_WORKFLOW}}", part2_workflow)
     )
 
-    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+    output = day_dir(year_int, day_int) / "prompt.md"
+    output.parent.mkdir(parents=True, exist_ok=True)
     if retry_note:
         prompt = f"{retry_note.strip()}\n\n---\n\n{prompt}"
-    PROMPT_OUTPUT.write_text(prompt, encoding="utf-8")
-    print(f"Wrote {PROMPT_OUTPUT} ({len(prompt)} bytes)")
+    write_text(output, prompt)
+    print(f"Wrote {output} ({len(prompt)} bytes)")
     return 0

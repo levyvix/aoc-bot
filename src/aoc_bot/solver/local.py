@@ -30,6 +30,7 @@ class LocalSolver:
         part: int,
         puzzle_html: str,
         puzzle_input: str,
+        options: dict[str, object] | None = None,
     ) -> SolveResult:
         path = self.part_path(year, day, part)
         if not path.exists():
@@ -52,5 +53,7 @@ class LocalSolver:
         if fn is None:
             raise AttributeError(f"{path} must define solve(data: str) -> str")
 
-        answer = fn(puzzle_input)
+        answer = fn(puzzle_input, **(options or {}))
+        if not isinstance(answer, (str, int)) or isinstance(answer, bool) or not str(answer).strip():
+            raise ValueError(f"{path} must return a nonempty answer")
         return SolveResult(answer=str(answer).strip())
