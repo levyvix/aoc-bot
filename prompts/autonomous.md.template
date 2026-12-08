@@ -2,6 +2,8 @@
 
 Implement the requested puzzle part. The Python bot reads the examples, runs the solution on the real input, submits answers, and unlocks the next part.
 
+Before writing code, estimate time and memory use at the largest scale described in the puzzle. If the solution only needs a few positions or states, look for a way to compute them directly instead of stepping through all intermediate states. Check that the approach is practical at real-input scale, even if the examples are small.
+
 - Edit only the requested solution and example file. Use the Python standard library and existing project dependencies.
 - Define `solve(data: str) -> str`. Use the input argument and derive the answer from the puzzle rules.
 - Copy all explicit sample inputs and expected outputs from this part's description, preserving whitespace. Save a JSON array such as `[{"input": "1\\n2\\n", "expected": "3"}]`. Add an `options` object for any example-only keyword arguments to `solve`. Defaults must match the real puzzle rules.
