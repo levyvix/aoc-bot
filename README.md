@@ -1,8 +1,8 @@
 # aoc-bot
 
-Solve Advent of Code puzzles locally with [OpenCode](https://opencode.ai/). The default command checks the signed-in AoC account and solves its first released day that is not complete yet. It fetches the puzzle, asks OpenCode to write the solution, submits the answers, and checks the result. Solution files stay local in the Git-ignored `solutions/` directory.
+Solve Advent of Code puzzles locally with [OpenCode](https://opencode.ai/). The default command checks the signed-in AoC account and solves its first released day that is not complete yet. It fetches the puzzle, asks OpenCode to write the solution and example fixtures, then runs the examples and submits the answers from Python. Solution files stay local in the Git-ignored `solutions/` directory.
 
-Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and the OpenCode CLI.
+Requires Python 3.12+, [uv](https://docs.astral.sh/uv/), and OpenCode 2.x.
 
 ## First-time setup
 
@@ -75,7 +75,13 @@ uv run aoc batch --year 2024
 uv run aoc batch --year 2024 --start 10 --end 25
 ```
 
-Batch runs use the saved OpenCode model for each puzzle and continue in order. If a part is not accepted, the bot resumes the same OpenCode session so the agent can debug from its earlier work instead of starting a fresh conversation. It allows up to 50 continuation turns by default; set `AOC_SOLVE_ATTEMPTS` to change that limit. A day still stops if the agent reaches that limit without earning both stars; completed days will be skipped.
+Batch runs use the saved OpenCode model. For each puzzle, the bot starts one session and resumes it with the next part or the latest validation error. On the event finale, the bot claims the last star directly after Part 1.
+
+### OpenCode limits and usage
+
+- The bot allows six OpenCode turns per day by default. Override the limit with `AOC_SOLVE_ATTEMPTS`. The `aoc` agent in `opencode.json` allows 20 model steps per turn. Change `agents.aoc.steps` to adjust that limit.
+- Set `AOC_OPENCODE_FALLBACK_MODEL` to an available `provider/model#variant` to use it after two failed turns on the same part. Use `AOC_OPENCODE_FALLBACK_AFTER` to change that threshold. Each new part starts with the regular model.
+- The latest run for each day writes wall-clock time, the model per turn, and OpenCode's reported steps, tokens, cache usage, and cost to `.aoc/YEAR/DAY/opencode-usage.json`. Usage is `null` when the session has no exportable usage data. Use `opencode stats --project . --days 30 --models --tools --cost` for project totals.
 
 To solve a different year, set `AOC_YEAR`:
 
@@ -120,6 +126,6 @@ The agent records the example inputs and expected answers in `.aoc/YEAR/DAY/exam
 [{"input": "1\n2\n", "expected": "3"}]
 ```
 
-Add an optional `options` object to pass keyword arguments to `solve` for an example. Run `uv run aoc check-examples 1` to verify Part 1 locally. Part 2 of the event finale skips the example check.
+Add an optional `options` object to pass keyword arguments to `solve` for an example. Run `uv run aoc check-examples 1` to verify Part 1 locally. The event finale's last star requires no Part 2 solution file.
 
 Run the bot's test suite with `uv run python -m unittest discover -s tests`.

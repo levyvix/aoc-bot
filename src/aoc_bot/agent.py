@@ -20,10 +20,13 @@ def _agent_command(
     prompt: str,
     model: str | None,
     *,
+    agent_name: str | None = None,
     session_id: str | None = None,
     track_session: bool = False,
 ) -> list[str]:
     command = ["opencode", "run", "--auto"]
+    if agent_name:
+        command.extend(["--agent", agent_name])
     if track_session:
         command.extend(["--format", "json"])
     if session_id:
@@ -34,13 +37,8 @@ def _agent_command(
     return command
 
 
-def _render_json_event(line: str) -> list[str] | None:
+def _render_json_event(event: dict) -> list[str]:
     """Turn OpenCode's JSONL events into a readable, retainable transcript."""
-    try:
-        event = json.loads(line)
-    except json.JSONDecodeError:
-        return None
-
     kind = event.get("type")
     part = event.get("part", {})
     if kind == "text":
@@ -127,6 +125,42 @@ def configured_model() -> str:
     return _configured_model()
 
 
+def session_usage(session_id: str) -> dict | None:
+    """Read V2 usage from persisted messages, including the final streamed step."""
+    try:
+        result = subprocess.run(
+            ["opencode", "session", "export", "--sanitize", session_id],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=True,
+        )
+        messages = json.loads(result.stdout)["messages"]
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(messages, list):
+        return None
+
+    usage = {
+        "steps": 0, "input": 0, "output": 0, "reasoning": 0,
+        "cache_read": 0, "cache_write": 0, "cost": 0.0,
+    }
+    for message in messages:
+        if not isinstance(message, dict) or message.get("type") != "assistant":
+            continue
+        tokens = message.get("tokens")
+        if not isinstance(tokens, dict) or not tokens:
+            continue
+        usage["steps"] += 1
+        for key in ("input", "output", "reasoning"):
+            usage[key] += tokens.get(key) or 0
+        cache = tokens.get("cache") or {}
+        usage["cache_read"] += cache.get("read") or 0
+        usage["cache_write"] += cache.get("write") or 0
+        usage["cost"] += message.get("cost") or 0
+    return usage if usage["steps"] else None
+
+
 def _configured_model() -> str:
     override = os.environ.get("OPENCODE_MODEL")
     if override:
@@ -156,6 +190,7 @@ def run_agent(
     prompt_file: Path | None = None,
     output_file: Path | None = None,
     model: str | None = None,
+    agent_name: str | None = None,
     session_id: str | None = None,
     session_id_callback: Callable[[str], None] | None = None,
 ) -> int:
@@ -193,6 +228,7 @@ def run_agent(
     command = _agent_command(
         prompt,
         model_name,
+        agent_name=agent_name,
         session_id=session_id,
         track_session=track_session,
     )
@@ -227,8 +263,9 @@ def run_agent(
                     found_session_id = event.get("sessionID") if isinstance(event, dict) else None
                     if found_session_id and session_id_callback:
                         session_id_callback(str(found_session_id))
-                    rendered = _render_json_event(line)
-                    output_lines = rendered if rendered is not None else [line.rstrip("\n")]
+                    output_lines = (
+                        _render_json_event(event) if isinstance(event, dict) else [line.rstrip("\n")]
+                    )
                     for output_line in output_lines:
                         if output_line:
                             sys.stdout.write(output_line + "\n")
@@ -252,5 +289,8 @@ def run_agent(
             )
             _stop_process(process)
             return 124
+        except KeyboardInterrupt:
+            _stop_process(process)
+            raise
         finally:
             reader.join(timeout=10)

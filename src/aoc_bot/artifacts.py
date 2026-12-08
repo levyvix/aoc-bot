@@ -85,6 +85,8 @@ def write_artifacts(
     part1_html: str,
     part2_html: str | None,
     title: str,
+    *,
+    stars: int = 0,
 ) -> dict:
     directory = day_dir(year, day)
     directory.mkdir(parents=True, exist_ok=True)
@@ -105,6 +107,7 @@ def write_artifacts(
         "scoped": True,
         "title": title,
         "has_part2": part2_html is not None,
+        "stars": max(stars, int(part2_html is not None)),
         "finale": is_finale_day(year, day),
         "input_bytes": len(puzzle_input.encode("utf-8")),
         "solution_dir": str(solution_dir(year, day)),
@@ -117,9 +120,9 @@ def write_artifacts(
     return meta
 
 
-def required_parts() -> list[int]:
+def required_parts(year: int, day: int) -> list[int]:
     dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
-    return [1] if dry_run else [1, 2]
+    return [1] if dry_run or is_finale_day(year, day) else [1, 2]
 
 
 def skip_commit_enabled() -> bool:

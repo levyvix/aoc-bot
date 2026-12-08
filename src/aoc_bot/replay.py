@@ -1,157 +1,125 @@
 from __future__ import annotations
 
+import json
 import os
-import re
 import subprocess
 import sys
-from pathlib import Path
+import time
 from datetime import datetime
+from pathlib import Path
 
-from aoc_bot.agent import configured_model, run_agent
-from aoc_bot.artifacts import day_dir, skip_commit_enabled
+from aoc_bot.agent import configured_model, run_agent, session_usage
+from aoc_bot.artifacts import day_dir, load_meta, prepared_dir, skip_commit_enabled, write_text
 from aoc_bot.client import AoCClient
 from aoc_bot.config import EST, Settings, current_aoc_day, max_event_day
 from aoc_bot.git_push import push_solutions
 from aoc_bot.prompt import render_prompt
 from aoc_bot import toolkit
 
-DEFAULT_SOLVE_ATTEMPTS = 50
+DEFAULT_SOLVE_ATTEMPTS = 6
+DEFAULT_FALLBACK_AFTER = 2
 
 
-def _aoc_incomplete_retry_note(output: Path) -> str:
-    """Give a retry the previous failure and avoid repeating accepted work."""
-    log = output.read_text(encoding="utf-8") if output.exists() else ""
-    accepted = sorted(set(re.findall(r"OK part (\d+) accepted", log)))
-    accepted_note = (
-        f"Part(s) {', '.join(accepted)} already printed `OK part N accepted`; "
-        "leave those solutions alone and do not submit them again. "
-        if accepted
-        else "No accepted part is recorded in the previous agent log. "
-    )
-    tail = log.strip()[-2400:]
-    failure_context = (
-        f"\n\nPrevious agent output (ending):\n```text\n{tail}\n```"
-        if tail
-        else ""
-    )
-    return (
-        "## Previous attempt did not earn all required stars\n\n"
-        f"{accepted_note}Inspect the previous output below, identify the precise "
-        "reason the remaining part failed, and fix that solution. Validate its "
-        "examples by calling the actual `solve(data)` function. If an example "
-        "uses calibration values or other constants different from the real "
-        "input, make those values configurable for the example and preserve the "
-        "real puzzle values for submission. Do not repeat a submission that "
-        "failed locally before reaching Advent of Code. Continue only with the "
-        "unaccepted part, and report the exact blocker if it cannot be completed."
-        f"{failure_context}"
-    )
-
-
-def _verify_retry_note() -> str:
-    return (
-        "## Previous attempt failed verification\n\n"
-        "Required solution files were missing after the last agent run. "
-        "Re-check each puzzle example, write the solution files, submit, "
-        "and search Reddit (r/adventofcode) if you are stuck."
-    )
-
-
-def run_solve_attempts(
-    *, year: int, day: int, output: Path
-) -> int:
-    try:
-        model = configured_model()
-    except (OSError, subprocess.SubprocessError, ValueError) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 1
-
+def run_solve_attempts(*, year: int, day: int, output: Path) -> int:
     max_attempts = int(os.environ.get("AOC_SOLVE_ATTEMPTS", str(DEFAULT_SOLVE_ATTEMPTS)))
+    fallback_after = int(os.environ.get("AOC_OPENCODE_FALLBACK_AFTER", str(DEFAULT_FALLBACK_AFTER)))
+    if max_attempts < 1 or fallback_after < 1:
+        raise ValueError("Model attempt limits must be positive.")
+    fallback = os.environ.get("AOC_OPENCODE_FALLBACK_MODEL")
     dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
-    retry_note = ""
+    meta = load_meta(prepared_dir(year, day))
+    part = 1 if dry_run else meta.get("stars", int(meta.get("has_part2", False))) + 1
+
+    directory = day_dir(year, day)
     session_id: str | None = None
+    model: str | None = None
+    turns = []
+    rejected_answers: set[str] = set()
+    feedback = ""
+    failures = 0
+    started = time.monotonic()
 
-    for attempt in range(1, max_attempts + 1):
-        if attempt > 1:
-            print(
-                f"==> Continuing OpenCode session (turn {attempt}/{max_attempts})",
-                flush=True,
-            )
+    def remember_session(found: str) -> None:
+        nonlocal session_id
+        if session_id is None:
+            session_id = found
 
-        if render_prompt(retry_note=retry_note) != 0:
-            return 1
-        if toolkit.assert_day() != 0:
-            return 1
-
-        session_id_box = [session_id]
-
-        def remember_session(found: str) -> None:
-            if session_id_box[0] is None:
-                session_id_box[0] = found
-
-        agent_rc = run_agent(
-            prompt_file=day_dir(year, day) / "prompt.md",
-            output_file=output,
-            model=model,
-            session_id=session_id,
-            session_id_callback=remember_session,
-        )
-        session_id = session_id_box[0]
-        if agent_rc != 0:
-            print(
-                f"WARN: agent exited {agent_rc} — checking results anyway",
-                flush=True,
-            )
-
-        verified = toolkit.verify() == 0
-        if dry_run and verified:
-            try:
-                verified = agent_rc == 0 and toolkit.check_examples(1) == 0
-            except (ValueError, OSError) as exc:
-                print(f"ERROR: {exc}", file=sys.stderr)
-                verified = False
-        if not verified:
-            if attempt >= max_attempts:
-                return 1
-            if session_id is None:
+    try:
+        while part <= 2:
+            if part == 2 and meta["finale"]:
+                return toolkit.submit(2)
+            if len(turns) >= max_attempts:
                 print(
-                    "ERROR: OpenCode did not report a session ID; "
-                    "cannot continue in the same session",
+                    f"ERROR: OpenCode reached the {max_attempts}-turn limit on Part {part}.",
                     file=sys.stderr,
                 )
                 return 1
-            retry_note = (
-                "The dry run failed. Run `check-examples 1`, correct any failure, "
-                "and finish the OpenCode turn successfully."
-                if dry_run
-                else _verify_retry_note()
-            )
-            continue
 
-        if dry_run:
-            return 0
-
-        if toolkit.both_parts_complete_on_site():
-            return 0
-
-        if attempt >= max_attempts:
+            if model is None:
+                try:
+                    model = configured_model()
+                except (OSError, subprocess.SubprocessError, ValueError) as exc:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                    return 1
+            selected_model = fallback if fallback and failures >= fallback_after else model
             print(
-                "ERROR: agent finished but adventofcode.com does not show both parts complete",
-                file=sys.stderr,
+                f"==> Part {part}, OpenCode turn {len(turns) + 1}/{max_attempts} ({selected_model})",
+                flush=True,
             )
-            return 1
-
-        if session_id is None:
-            print(
-                "ERROR: OpenCode did not report a session ID; "
-                "cannot continue in the same session",
-                file=sys.stderr,
+            render_prompt(part=part, continuation=session_id is not None, feedback=feedback)
+            turn_started = time.monotonic()
+            agent_rc = run_agent(
+                prompt_file=directory / "prompt.md",
+                output_file=output,
+                model=selected_model,
+                agent_name="aoc",
+                session_id=session_id,
+                session_id_callback=remember_session,
             )
-            return 1
-        retry_note = _aoc_incomplete_retry_note(output)
-        print("==> AoC missing stars — continuing the same agent session", flush=True)
+            turns.append({
+                "part": part,
+                "model": selected_model,
+                "elapsed_seconds": round(time.monotonic() - turn_started, 3),
+                "exit_code": agent_rc,
+            })
 
-    return 1
+            if agent_rc:
+                rc, feedback = 1, f"OpenCode exited with code {agent_rc}."
+            elif dry_run:
+                try:
+                    return toolkit.check_examples(1)
+                except (ValueError, OSError) as exc:
+                    rc, feedback = 1, str(exc)
+            else:
+                rc, feedback = toolkit.submit_part(part=part, rejected_answers=rejected_answers)
+
+            if rc == 2:
+                return rc
+            if rc:
+                print(f"Part {part}: {feedback}", file=sys.stderr)
+                failures += 1
+                continue
+
+            part += 1
+            if part == 2 and not meta["finale"] and toolkit.refresh() != 0:
+                return 1
+            feedback = ""
+            failures = 0
+            rejected_answers.clear()
+        return 0
+    finally:
+        elapsed = round(time.monotonic() - started, 3)
+        usage = session_usage(session_id) if session_id else None
+        report = {
+            "elapsed_seconds": elapsed,
+            "session_id": session_id,
+            "turns": turns,
+            "usage": usage,
+        }
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / "opencode-usage.json"
+        write_text(path, json.dumps(report, indent=2) + "\n")
+        print(f"OpenCode: {len(turns)} turn(s) in {elapsed:g}s. Usage: {path}")
 
 
 def _skip_past_event_end(year: int, day: int) -> bool:

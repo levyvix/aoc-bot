@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 
-from aoc_bot import cli, prompt, replay, toolkit
+from aoc_bot import agent, cli, prompt, replay, toolkit
 from aoc_bot.artifacts import day_dir, write_artifacts
 from aoc_bot.client import AoCClient, PuzzlePage, SubmitOutcome, SubmitResult
 from aoc_bot.solution_paths import part_file
@@ -101,20 +101,20 @@ class WorkflowTests(unittest.TestCase):
         with patch.object(prompt, "PROMPT_TEMPLATE", PROMPT_TEMPLATE):
             self.assertEqual(cli.main(["render-prompt"]), 0)
         rendered = (day_dir(2024, 3) / "prompt.md").read_text()
-        self.assertIn("## Part 1 already accepted", rendered)
-        self.assertIn("5. Run `puzzle 2`.", rendered)
-        self.assertIn("AOC_YEAR=2024 AOC_DAY=3 uv run aoc check-examples 2", rendered)
+        self.assertIn("Part 2: read `.aoc/2024/3/puzzle-part2.md`", rendered)
+        self.assertIn("solutions/2024/3/part2.py", rendered)
+        self.assertIn(".aoc/2024/3/examples-part2.json", rendered)
+        self.assertNotIn("part1.py", rendered)
         self.assertFalse((day_dir(2024, 4) / "prompt.md").exists())
 
     def test_finale_part_two_skips_example_requirement(self):
         os.environ["AOC_DAY"] = "25"
         self.prepare_day(25, "claim")
-        self.write_solution(day=25, part=2)
         with patch.object(toolkit, "AoCClient") as client:
             api = client.return_value.__enter__.return_value
             api.submit_detail.return_value = SubmitOutcome(SubmitResult.CORRECT)
             self.assertEqual(cli.main(["submit", "2"]), 0)
-        api.submit_detail.assert_called_once_with(25, 2, "claim")
+        api.submit_detail.assert_called_once_with(25, 2, "0")
 
     def test_prepare_retains_the_input_returned_by_unlock_polling(self):
         with (
@@ -146,6 +146,94 @@ class WorkflowTests(unittest.TestCase):
             self.assertEqual(replay.run_solve_attempts(**args), 1)
             agent.return_value = 0
             self.assertEqual(replay.run_solve_attempts(**args), 0)
+
+    def test_failed_turns_stop_at_daily_budget_without_submission(self):
+        os.environ["AOC_SOLVE_ATTEMPTS"] = "2"
+        self.prepare_day(3, "input")
+        directory = day_dir(2024, 3)
+        with (
+            patch.object(replay, "configured_model", return_value="fixture/model"),
+            patch.object(replay, "render_prompt", return_value=0),
+            patch.object(replay, "run_agent", return_value=124) as run_agent,
+            patch.object(toolkit, "submit_part") as submit,
+        ):
+            self.assertEqual(replay.run_solve_attempts(year=2024, day=3, output=directory / "agent.md"), 1)
+        self.assertEqual(run_agent.call_count, 2)
+        submit.assert_not_called()
+        self.assertIn("2-turn limit", self.stderr.getvalue())
+
+    def test_python_submits_each_part_and_uses_the_fallback_only_for_the_stuck_part(self):
+        os.environ["AOC_OPENCODE_FALLBACK_MODEL"] = "fixture/model#high"
+        self.prepare_day(3, "puzzle data")
+        directory = day_dir(2024, 3)
+        prompts = []
+
+        def fake_agent(**kwargs):
+            kwargs["session_id_callback"]("session-123")
+            prompts.append((kwargs["model"], kwargs["session_id"], kwargs["prompt_file"].read_text()))
+            self.assertEqual(kwargs["agent_name"], "aoc")
+            return 0
+
+        def fake_submit(*, part, rejected_answers):
+            if part == 1 and len(prompts) < 3:
+                return 1, "The answer was too low."
+            return 0, ""
+
+        reported = {"steps": 9, "input": 42}
+        with (
+            patch.object(prompt, "PROMPT_TEMPLATE", PROMPT_TEMPLATE),
+            patch.object(replay, "configured_model", return_value="fixture/model"),
+            patch.object(replay, "run_agent", side_effect=fake_agent),
+            patch.object(replay, "session_usage", return_value=reported) as usage,
+            patch.object(toolkit, "submit_part", side_effect=fake_submit) as submit,
+            patch.object(toolkit, "refresh", return_value=0) as refresh,
+        ):
+            self.assertEqual(replay.run_solve_attempts(year=2024, day=3, output=directory / "agent.md"), 0)
+        self.assertEqual([model for model, _, _ in prompts], [
+            "fixture/model", "fixture/model", "fixture/model#high", "fixture/model",
+        ])
+        self.assertEqual([session for _, session, _ in prompts], [None, "session-123", "session-123", "session-123"])
+        self.assertIn("# Advent of Code", prompts[0][2])
+        for _, _, message in prompts[1:]:
+            self.assertNotIn("# Advent of Code", message)
+            self.assertLess(len(message), len(prompts[0][2]))
+        self.assertIn("The answer was too low.", prompts[1][2])
+        self.assertIn("Part 2", prompts[-1][2])
+        refresh.assert_called_once_with()
+        self.assertEqual([call.kwargs["part"] for call in submit.call_args_list], [1, 1, 1, 2])
+        usage.assert_called_once_with("session-123")
+        metrics = json.loads((directory / "opencode-usage.json").read_text())
+        self.assertEqual(metrics["usage"], reported)
+        self.assertEqual([turn["part"] for turn in metrics["turns"]], [1, 1, 1, 2])
+        self.assertGreaterEqual(metrics["elapsed_seconds"], 0)
+
+    def test_finale_claims_last_star_when_part_one_already_has_a_star(self):
+        os.environ["AOC_DAY"] = "25"
+        write_artifacts(2024, 25, "input", "<p>Finale</p>", None, "Last day", stars=1)
+        directory = day_dir(2024, 25)
+        with (
+            patch.object(replay, "run_agent") as run_agent,
+            patch.object(toolkit, "AoCClient") as client,
+        ):
+            api = client.return_value.__enter__.return_value
+            api.submit_detail.return_value = SubmitOutcome(SubmitResult.CORRECT)
+            self.assertEqual(replay.run_solve_attempts(year=2024, day=25, output=directory / "agent.md"), 0)
+        run_agent.assert_not_called()
+        api.submit_detail.assert_called_once_with(25, 2, "0")
+
+    def test_repeating_a_rejected_answer_does_not_post_again(self):
+        self.prepare_day(3, "puzzle data")
+        self.write_solution()
+        self.write_example()
+        rejected = set()
+        with patch.object(toolkit, "AoCClient") as client:
+            api = client.return_value.__enter__.return_value
+            api.submit_detail.return_value = SubmitOutcome(SubmitResult.WRONG, "Too low.")
+            self.assertEqual(toolkit.submit_part(part=1, rejected_answers=rejected), (1, "Too low."))
+            status, feedback = toolkit.submit_part(part=1, rejected_answers=rejected)
+            self.assertEqual(status, 1)
+            self.assertIn("already rejected", feedback)
+        api.submit_detail.assert_called_once_with(3, 1, "puzzle data")
 
     def test_dry_run_blocks_push_for_single_batch_and_manual_commands(self):
         os.environ["AOC_DRY_RUN"] = "true"
@@ -234,3 +322,31 @@ class ClientTests(unittest.TestCase):
             self.assertEqual(self.client_with(handler).wait_for_day_unlock(3), "input\n")
         sleep.assert_called_once()
         self.assertEqual(handler.call_count, 2)
+
+    def test_opening_a_puzzle_also_records_part_one_progress(self):
+        handler = MagicMock(return_value=httpx.Response(200, text=self.logout + """
+            <main>
+              <article class="day-desc">First part</article>
+              <p>Your puzzle answer was <code>123</code>.</p>
+            </main>
+        """))
+        self.assertEqual(self.client_with(handler).get_puzzle_page(25).stars, 1)
+        handler.assert_called_once()
+
+
+class OpenCodeTests(unittest.TestCase):
+    def test_usage_counts_persisted_assistant_steps(self):
+        exported = {"messages": [
+            {"type": "user", "text": "task"},
+            {"type": "assistant", "tokens": {"input": 10, "output": 5, "cache": {"read": 20}}},
+            {"type": "assistant", "tokens": {"input": 3, "output": 2, "reasoning": 1}, "cost": 0.01},
+            {"type": "idle"},
+        ]}
+        with patch.object(agent.subprocess, "run") as run:
+            run.return_value.stdout = json.dumps(exported)
+            usage = agent.session_usage("session-123")
+        self.assertEqual(usage, {
+            "steps": 2, "input": 13, "output": 7, "reasoning": 1,
+            "cache_read": 20, "cache_write": 0, "cost": 0.01,
+        })
+        self.assertEqual(run.call_args.args[0], ["opencode", "session", "export", "--sanitize", "session-123"])

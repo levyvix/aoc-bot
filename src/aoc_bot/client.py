@@ -31,6 +31,7 @@ class PuzzlePage:
     title: str
     part1_html: str
     part2_html: str | None
+    stars: int = 0
 
 
 @dataclass
@@ -88,8 +89,8 @@ class AoCClient:
             )
         return soup
 
-    def _earned_stars(self, day: int) -> int:
-        page = self._account_page(f"/{self.year}/day/{day}")
+    @staticmethod
+    def _earned_stars(page: BeautifulSoup) -> int:
         if "Both parts of this puzzle are complete!" in page.get_text():
             return 2
         if page.select_one("article.day-desc#part2") or any(
@@ -101,7 +102,7 @@ class AoCClient:
 
     def both_parts_complete(self, day: int) -> bool:
         """True when the logged-in account has both stars for this day."""
-        return self._earned_stars(day) == 2
+        return self._earned_stars(self._account_page(f"/{self.year}/day/{day}")) == 2
 
     def completed_days(self) -> set[int]:
         page = self._account_page(f"/{self.year}")
@@ -120,9 +121,7 @@ class AoCClient:
         return next((day for day in range(1, last_day + 1) if day not in complete), None)
 
     def get_puzzle_page(self, day: int) -> PuzzlePage:
-        response = self._client.get(f"/{self.year}/day/{day}")
-        response.raise_for_status()
-        soup = BeautifulSoup(response.text, "html.parser")
+        soup = self._account_page(f"/{self.year}/day/{day}")
 
         title = f"Day {day}"
         title_tag = soup.find("title")
@@ -144,7 +143,7 @@ class AoCClient:
 
         part1_html = articles[0].decode_contents()
         part2_html = articles[1].decode_contents() if len(articles) > 1 else None
-        return PuzzlePage(title=title, part1_html=part1_html, part2_html=part2_html)
+        return PuzzlePage(title, part1_html, part2_html, self._earned_stars(soup))
 
     def submit(self, day: int, part: int, answer: str) -> SubmitResult:
         return self.submit_detail(day, part, answer).result
@@ -171,7 +170,7 @@ class AoCClient:
             "you don't seem to be solving the right level" in body_lower
             or "did you already complete it" in body_lower
         ):
-            if self._earned_stars(day) >= part:
+            if self._earned_stars(self._account_page(f"/{self.year}/day/{day}")) >= part:
                 return SubmitOutcome(SubmitResult.ALREADY_COMPLETE, feedback)
             return SubmitOutcome(SubmitResult.WRONG_LEVEL, feedback)
         if "both parts of this puzzle are complete" in body_lower:

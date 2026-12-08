@@ -134,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
                     prompt_file=args.prompt,
                     output_file=args.output,
                     model=args.model,
+                    agent_name="aoc",
                 )
             case "push":
                 if os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}:
