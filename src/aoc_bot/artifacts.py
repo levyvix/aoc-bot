@@ -4,6 +4,7 @@ import json
 import os
 from datetime import date
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from aoc_bot.config import Settings, is_finale_day, resolve_day
 from aoc_bot.solution_paths import ensure_solution_dir, part_file, solution_dir
@@ -11,13 +12,16 @@ from aoc_bot.solver.base import strip_html
 
 ARTIFACT_DIR = Path(".aoc")
 PROMPT_TEMPLATE = Path("prompts/autonomous.md.template")
-PROMPT_OUTPUT = ARTIFACT_DIR / "prompt.md"
 
 
-def load_meta() -> dict:
-    path = ARTIFACT_DIR / "meta.json"
+def day_dir(year: int, day: int) -> Path:
+    return ARTIFACT_DIR / str(year) / str(day)
+
+
+def load_meta(directory: Path = ARTIFACT_DIR) -> dict:
+    path = directory / "meta.json"
     if not path.exists():
-        raise ValueError("missing .aoc/meta.json — run prepare")
+        raise ValueError(f"Missing {path}. Run prepare first.")
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -29,7 +33,7 @@ def active_year_day(settings: Settings | None = None) -> tuple[int, int]:
         return int(env_year), int(env_day)
     if (ARTIFACT_DIR / "meta.json").exists():
         meta = load_meta()
-        return int(meta["year"]), int(meta["day"])
+        return int(env_year or meta["year"]), int(env_day or meta["day"])
     settings = settings or Settings.from_env()
     return settings.year, resolve_day(settings)
 
@@ -42,53 +46,74 @@ def resolve_year_day() -> tuple[int, int]:
     return year, int(day_raw)
 
 
-def artifacts_mismatch(year: int, day: int) -> str | None:
-    if not (ARTIFACT_DIR / "meta.json").exists():
-        return "missing .aoc/meta.json — run prepare"
-    meta = load_meta()
+def prepared_dir(year: int, day: int) -> Path:
+    directory = day_dir(year, day)
+    if (directory / "meta.json").exists():
+        meta = load_meta(directory)
+    else:
+        # Reuse artifacts prepared by versions that kept one day at the root.
+        if not (ARTIFACT_DIR / "meta.json").exists():
+            raise ValueError(f"No artifacts for {year} day {day}. Run prepare first.")
+        meta = load_meta()
+        if meta.get("scoped"):
+            raise ValueError(f"No artifacts for {year} day {day}. Run prepare first.")
+        directory = ARTIFACT_DIR
     meta_year, meta_day = int(meta["year"]), int(meta["day"])
     if meta_year != year or meta_day != day:
-        return (
-            f".aoc artifacts are {meta_year} day {meta_day}, "
-            f"but expected {year} day {day} — run prepare with AOC_DAY={day}"
+        raise ValueError(
+            f"Prepared artifacts are for {meta_year} day {meta_day}, "
+            f"but expected {year} day {day}. Run prepare first."
         )
-    return None
+    return directory
+
+
+def write_text(path: Path, content: str) -> None:
+    file = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    temp = Path(file.name)
+    try:
+        with file:
+            file.write(content)
+        temp.replace(path)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def write_artifacts(
-    settings: Settings,
+    year: int,
     day: int,
     puzzle_input: str,
     part1_html: str,
     part2_html: str | None,
     title: str,
 ) -> dict:
-    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-    (ARTIFACT_DIR / "day.txt").write_text(str(day), encoding="utf-8")
-    (ARTIFACT_DIR / "year.txt").write_text(str(settings.year), encoding="utf-8")
-    (ARTIFACT_DIR / "input.txt").write_text(puzzle_input, encoding="utf-8")
-    (ARTIFACT_DIR / "puzzle-part1.md").write_text(strip_html(part1_html), encoding="utf-8")
+    directory = day_dir(year, day)
+    directory.mkdir(parents=True, exist_ok=True)
+    write_text(directory / "input.txt", puzzle_input)
+    write_text(directory / "puzzle-part1.md", strip_html(part1_html))
 
-    part2_path = ARTIFACT_DIR / "puzzle-part2.md"
+    part2_path = directory / "puzzle-part2.md"
     if part2_html:
-        part2_path.write_text(strip_html(part2_html), encoding="utf-8")
-    elif part2_path.exists():
-        part2_path.unlink()
+        write_text(part2_path, strip_html(part2_html))
+    else:
+        part2_path.unlink(missing_ok=True)
 
-    ensure_solution_dir(settings.year, day)
+    ensure_solution_dir(year, day)
 
     meta = {
         "day": day,
-        "year": settings.year,
+        "year": year,
+        "scoped": True,
         "title": title,
         "has_part2": part2_html is not None,
-        "finale": is_finale_day(settings.year, day),
-        "input_bytes": len(puzzle_input),
-        "solution_dir": str(solution_dir(settings.year, day)),
-        "part1_file": str(part_file(settings.year, day, 1)),
-        "part2_file": str(part_file(settings.year, day, 2)),
+        "finale": is_finale_day(year, day),
+        "input_bytes": len(puzzle_input.encode("utf-8")),
+        "solution_dir": str(solution_dir(year, day)),
+        "part1_file": str(part_file(year, day, 1)),
+        "part2_file": str(part_file(year, day, 2)),
     }
-    (ARTIFACT_DIR / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    contents = json.dumps(meta, indent=2)
+    write_text(directory / "meta.json", contents)
+    write_text(ARTIFACT_DIR / "meta.json", contents)
     return meta
 
 

@@ -10,7 +10,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
-from aoc_bot.artifacts import ARTIFACT_DIR
+from aoc_bot.artifacts import ARTIFACT_DIR, day_dir, prepared_dir
 
 DEFAULT_AGENT_TIMEOUT_SECONDS = 1800
 MODEL_CONFIG = ARTIFACT_DIR / "config.json"
@@ -165,8 +165,11 @@ def run_agent(
         print("ERROR: AOC_YEAR and AOC_DAY must be set", file=sys.stderr)
         return 1
 
-    prompt_path = prompt_file or (ARTIFACT_DIR / "prompt.md")
-    output_path = output_file or (ARTIFACT_DIR / "agent-output.md")
+    directory = day_dir(int(year), int(day))
+    prompt_path = prompt_file or (directory / "prompt.md")
+    if prompt_file is None and not prompt_path.is_file():
+        prompt_path = prepared_dir(int(year), int(day)) / "prompt.md"
+    output_path = output_file or (directory / "agent-output.md")
 
     if not prompt_path.is_file():
         print(f"ERROR: prompt file not found: {prompt_path}", file=sys.stderr)

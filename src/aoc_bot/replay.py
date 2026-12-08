@@ -8,18 +8,14 @@ from pathlib import Path
 from datetime import datetime
 
 from aoc_bot.agent import configured_model, run_agent
-from aoc_bot.artifacts import ARTIFACT_DIR, load_meta, skip_commit_enabled
+from aoc_bot.artifacts import day_dir, skip_commit_enabled
+from aoc_bot.client import AoCClient
 from aoc_bot.config import EST, Settings, current_aoc_day, max_event_day
 from aoc_bot.git_push import push_solutions
 from aoc_bot.prompt import render_prompt
 from aoc_bot import toolkit
 
 DEFAULT_SOLVE_ATTEMPTS = 50
-
-
-def day_already_solved() -> bool:
-    """Check the AoC account directly, regardless of local solution files."""
-    return toolkit.day_complete_on_site() == 0
 
 
 def _aoc_incomplete_retry_note(output: Path) -> str:
@@ -94,6 +90,7 @@ def run_solve_attempts(
                 session_id_box[0] = found
 
         agent_rc = run_agent(
+            prompt_file=day_dir(year, day) / "prompt.md",
             output_file=output,
             model=model,
             session_id=session_id,
@@ -106,7 +103,14 @@ def run_solve_attempts(
                 flush=True,
             )
 
-        if toolkit.verify() != 0:
+        verified = toolkit.verify() == 0
+        if dry_run and verified:
+            try:
+                verified = agent_rc == 0 and toolkit.check_examples(1) == 0
+            except (ValueError, OSError) as exc:
+                print(f"ERROR: {exc}", file=sys.stderr)
+                verified = False
+        if not verified:
             if attempt >= max_attempts:
                 return 1
             if session_id is None:
@@ -116,7 +120,12 @@ def run_solve_attempts(
                     file=sys.stderr,
                 )
                 return 1
-            retry_note = _verify_retry_note()
+            retry_note = (
+                "The dry run failed. Run `check-examples 1`, correct any failure, "
+                "and finish the OpenCode turn successfully."
+                if dry_run
+                else _verify_retry_note()
+            )
             continue
 
         if dry_run:
@@ -178,17 +187,14 @@ def solve_day(*, skip_commit: bool | None = None) -> int:
         return 1
 
     year, day = toolkit.active_year_day()
-    output = ARTIFACT_DIR / f"agent-output-{year}-day{day}.md"
+    output = day_dir(year, day) / "agent-output.md"
     if run_solve_attempts(year=year, day=day, output=output) != 0:
         return 1
 
-    should_skip = skip_commit if skip_commit is not None else True
-    should_skip = should_skip or skip_commit_enabled()
-    if should_skip:
+    if settings.dry_run or skip_commit is not False or skip_commit_enabled():
         return 0
 
-    meta = load_meta()
-    return push_solutions(int(meta["year"]), int(meta["day"]))
+    return push_solutions(year, day)
 
 
 def replay_year(
@@ -237,6 +243,11 @@ def replay_year(
 
     print(f"==> Solving AoC {year} days {start_day}–{last_day} (dry_run={dry_run})", flush=True)
     os.environ["AOC_YEAR"] = str(year)
+    completed = set()
+    if not dry_run:
+        settings = Settings.from_env()
+        with AoCClient(settings.session, year) as client:
+            completed = client.completed_days()
 
     for day in range(start_day, last_day + 1):
         print()
@@ -245,7 +256,8 @@ def replay_year(
         print("############################################")
         os.environ["AOC_DAY"] = str(day)
 
-        if day_already_solved():
+        if day in completed:
+            print(f"SKIP: {year} day {day} already complete on adventofcode.com")
             continue
 
         if toolkit.prepare() != 0:
@@ -253,11 +265,11 @@ def replay_year(
         if toolkit.assert_day() != 0:
             return 1
 
-        output = ARTIFACT_DIR / f"agent-output-{year}-day{day}.md"
+        output = day_dir(year, day) / "agent-output.md"
         if run_solve_attempts(year=year, day=day, output=output) != 0:
             return 1
 
-        if not should_skip and push_solutions(year, day) != 0:
+        if not dry_run and not should_skip and push_solutions(year, day) != 0:
             return 1
 
     print(f"==> Finished AoC {year} days {start_day}–{last_day}")

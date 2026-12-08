@@ -7,10 +7,10 @@ import time
 from datetime import datetime
 
 from aoc_bot.artifacts import (
-    ARTIFACT_DIR,
     active_year_day,
-    artifacts_mismatch,
+    day_dir,
     load_meta,
+    prepared_dir,
     required_parts,
     resolve_year_day,
     write_artifacts,
@@ -35,14 +35,14 @@ def prepare() -> int:
     with AoCClient(settings.session, settings.year) as client:
         if is_historical_replay(settings.year, day):
             print(f"Historical replay — skipping unlock wait (year={settings.year}, day={day})")
+            puzzle_input = client.get_input(day)
         else:
             print(f"Waiting for day {day} to unlock...")
-            client.wait_for_day_unlock(day)
-        puzzle_input = client.get_input(day)
+            puzzle_input = client.wait_for_day_unlock(day)
         page = client.get_puzzle_page(day)
 
     meta = write_artifacts(
-        settings, day, puzzle_input, page.part1_html, page.part2_html, page.title
+        settings.year, day, puzzle_input, page.part1_html, page.part2_html, page.title
     )
     print(json.dumps(meta, indent=2))
     return 0
@@ -72,17 +72,14 @@ def next_unsolved_day(year: int | None = None) -> int | None:
 
 def refresh() -> int:
     settings = Settings.from_env()
-    day = resolve_day(settings)
-    if not (ARTIFACT_DIR / "input.txt").exists():
-        print("ERROR: run prepare first", file=sys.stderr)
-        return 1
+    year, day = active_year_day(settings)
+    puzzle_input = (prepared_dir(year, day) / "input.txt").read_text(encoding="utf-8")
 
-    with AoCClient(settings.session, settings.year) as client:
+    with AoCClient(settings.session, year) as client:
         page = client.get_puzzle_page(day)
-        puzzle_input = client.get_input(day)
 
     meta = write_artifacts(
-        settings, day, puzzle_input, page.part1_html, page.part2_html, page.title
+        year, day, puzzle_input, page.part1_html, page.part2_html, page.title
     )
     if meta.get("finale"):
         print("Finale day — no Part 2 puzzle text; submit Part 2 after Part 1 to claim the last star.")
@@ -98,13 +95,10 @@ def refresh() -> int:
 
 def puzzle(part: int) -> int:
     year, day = active_year_day()
-    err = artifacts_mismatch(year, day)
-    if err:
-        print(f"ERROR: {err}", file=sys.stderr)
-        return 1
-    path = ARTIFACT_DIR / f"puzzle-part{part}.md"
+    directory = prepared_dir(year, day)
+    path = directory / f"puzzle-part{part}.md"
     if not path.exists():
-        if part == 2 and load_meta().get("finale"):
+        if part == 2 and load_meta(directory).get("finale"):
             print(
                 "Finale day — there is no Part 2 puzzle. "
                 'Implement part2.py with a placeholder answer (e.g. return "0"), '
@@ -116,6 +110,46 @@ def puzzle(part: int) -> int:
             print("Part 2 unlocks after Part 1 is accepted. Run: submit 1 → refresh", file=sys.stderr)
         return 1
     print(path.read_text(encoding="utf-8"))
+    return 0
+
+
+def check_examples(part: int) -> int:
+    year, day = active_year_day()
+    metadata = load_meta(prepared_dir(year, day))
+    if part == 2 and metadata["finale"]:
+        return 0
+
+    path = day_dir(year, day) / f"examples-part{part}.json"
+    if not path.is_file():
+        raise ValueError(f"Missing {path}. Save the puzzle examples before checking this part.")
+    examples = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(examples, list) or not examples:
+        raise ValueError(f"{path} must contain at least one example.")
+    solver = LocalSolver()
+    for index, example in enumerate(examples, start=1):
+        if (
+            not isinstance(example, dict)
+            or not isinstance(example.get("input"), str)
+            or not isinstance(example.get("expected"), str)
+            or not isinstance(example.get("options", {}), dict)
+        ):
+            raise ValueError(f"Invalid example {index} in {path}.")
+        try:
+            answer = solver.solve(
+                year=year,
+                day=day,
+                part=part,
+                puzzle_html="",
+                puzzle_input=example["input"],
+                options=example.get("options"),
+            ).answer
+        except Exception as exc:
+            raise ValueError(f"Part {part} example {index} failed: {exc}") from exc
+        if answer != example["expected"]:
+            raise ValueError(
+                f"Part {part} example {index}: expected {example['expected']!r}, got {answer!r}."
+            )
+    print(f"Part {part}: {len(examples)} example(s) passed")
     return 0
 
 
@@ -147,39 +181,36 @@ def part_test_result(
 
 def assert_day() -> int:
     year, day = active_year_day()
-    err = artifacts_mismatch(year, day)
-    if err:
-        print(f"ERROR: {err}", file=sys.stderr)
+    try:
+        metadata = load_meta(prepared_dir(year, day))
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    print(f"OK: artifacts match {year} day {day} ({load_meta().get('title', '')})")
+    print(f"OK: artifacts match {year} day {day} ({metadata.get('title', '')})")
     return 0
 
 
 def _both_parts_complete_on_site() -> bool:
     settings = Settings.from_env()
-    day = resolve_day(settings)
+    year, day = active_year_day(settings)
     dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
     if dry_run:
         return False
 
-    with AoCClient(settings.session, settings.year) as client:
+    with AoCClient(settings.session, year) as client:
         return client.both_parts_complete(day)
 
 
 def both_parts_complete_on_site() -> bool:
     """True when adventofcode.com shows both parts complete for the active day."""
-    try:
-        return _both_parts_complete_on_site()
-    except ValueError:
-        return False
+    return _both_parts_complete_on_site()
 
 
 def day_complete_on_site() -> int:
     """Exit 0 when adventofcode.com shows both parts complete for the active day."""
     if _both_parts_complete_on_site():
-        settings = Settings.from_env()
-        day = resolve_day(settings)
-        print(f"SKIP: {settings.year} day {day} already complete on adventofcode.com")
+        year, day = active_year_day()
+        print(f"SKIP: {year} day {day} already complete on adventofcode.com")
         return 0
     return 1
 
@@ -198,7 +229,8 @@ def submit_all_parts() -> tuple[int, str]:
     if 2 not in parts:
         return 0, ""
 
-    meta = load_meta()
+    year, day = active_year_day()
+    meta = load_meta(prepared_dir(year, day))
     if not meta.get("finale") and not meta.get("has_part2"):
         if refresh() != 0:
             print("WARNING: Part 2 text not refreshed — submitting anyway", file=sys.stderr)
@@ -218,11 +250,7 @@ def check_day(*, files_only: bool = False, quiet: bool = False) -> int:
     if files_only:
         return 0
 
-    if not (ARTIFACT_DIR / "input.txt").exists():
-        print("ERROR: run prepare before check-day", file=sys.stderr)
-        return 1
-
-    puzzle_input = (ARTIFACT_DIR / "input.txt").read_text(encoding="utf-8")
+    puzzle_input = (prepared_dir(year, day) / "input.txt").read_text(encoding="utf-8")
     for part in parts:
         ok, _detail = part_test_result(
             year=year,
@@ -260,9 +288,10 @@ def submit_part(*, part: int) -> tuple[int, str]:
         return 0, ""
 
     settings = Settings.from_env()
-    day = resolve_day(settings)
-    year = settings.year
-    puzzle_input = (ARTIFACT_DIR / "input.txt").read_text(encoding="utf-8")
+    year, day = active_year_day(settings)
+    directory = prepared_dir(year, day)
+    check_examples(part)
+    puzzle_input = (directory / "input.txt").read_text(encoding="utf-8")
     answer = LocalSolver().solve(
         year=year,
         day=day,
@@ -271,11 +300,11 @@ def submit_part(*, part: int) -> tuple[int, str]:
         puzzle_input=puzzle_input,
     ).answer
 
-    with AoCClient(settings.session, settings.year) as client:
+    with AoCClient(settings.session, year) as client:
         outcome = None
         for attempt in range(5):
             outcome = client.submit_detail(day, part, answer)
-            if outcome.result != SubmitResult.TOO_SOON:
+            if outcome.result != SubmitResult.TOO_SOON or attempt == 4:
                 break
             wait = SUBMIT_COOLDOWN_SECONDS * (attempt + 1)
             print(f"Rate limited — sleeping {wait}s (AoC allows ~1 submit/min)")
@@ -306,15 +335,14 @@ def submit(part: int) -> int:
 
 
 def meta() -> int:
-    if not (ARTIFACT_DIR / "meta.json").exists():
-        print("ERROR: run prepare first", file=sys.stderr)
-        return 1
-    print((ARTIFACT_DIR / "meta.json").read_text(encoding="utf-8"))
+    year, day = active_year_day()
+    print((prepared_dir(year, day) / "meta.json").read_text(encoding="utf-8"))
     return 0
 
 
 def input_path() -> int:
-    path = ARTIFACT_DIR / "input.txt"
+    year, day = active_year_day()
+    path = prepared_dir(year, day) / "input.txt"
     if not path.exists():
         print("ERROR: run prepare first", file=sys.stderr)
         return 1
@@ -324,9 +352,6 @@ def input_path() -> int:
 
 def verify() -> int:
     parts = required_parts()
-    if not (ARTIFACT_DIR / "meta.json").exists():
-        print("ERROR: agent did not run prepare — missing .aoc/meta.json", file=sys.stderr)
-        return 1
     if assert_day() != 0:
         return 1
 

@@ -3,7 +3,7 @@
 **You are solving Advent of Code {{YEAR}}, Day {{DAY}} only.**  
 Do not inspect or change solutions for other days.
 
-The local CLI fetched this puzzle into `.aoc/`. Start by checking `meta` and reading the puzzle text for the part you are solving. Do not run `prepare` unless the saved metadata has the wrong year/day.
+The local CLI fetched this puzzle into `.aoc/{{YEAR}}/{{DAY}}/`. Start by checking `meta` and reading the puzzle text for the part you are solving. Do not run `prepare` unless the saved metadata has the wrong year/day.
 
 Prefix **every** toolkit command with `AOC_YEAR={{YEAR}} AOC_DAY={{DAY}}`:
 
@@ -12,6 +12,8 @@ AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc meta
 AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc input-path
 AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc puzzle 1
 AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc puzzle 2
+AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc check-examples 1
+AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc check-examples 2
 AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc submit 1
 AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc submit 2
 AOC_YEAR={{YEAR}} AOC_DAY={{DAY}} uv run aoc refresh
@@ -47,9 +49,9 @@ def solve(data: str) -> str:
 
 Read the full description for the current part. Test every explicit example input and expected answer in that part; Part 2 may use a different example from Part 1. Preserve sample text exactly, including blank lines and spaces when they matter.
 
-Run each sample through the real `solve(data)` function from its solution file. Load `partN.py` by file path with `importlib.util.spec_from_file_location` (these solution files are not Python packages). Use a temporary test script or input file so quotes and multiline text are passed without changing the sample. Compare the returned string exactly with the expected answer. Fix failures and rerun all examples before proceeding. Never submit a part whose examples fail.
+Save the puzzle's examples in `.aoc/{{YEAR}}/{{DAY}}/examples-partN.json`, replacing `N` with the part number. Use a JSON array with one object per example. Each object has an `input` string containing the exact example data and an `expected` string containing its expected answer. Then run `check-examples N`. It calls `solve(data)` and compares the answer with the expected value. Fix failures and rerun the check before submitting.
 
-Some examples use different calibration values, coordinates, keys, or other constants from the real puzzle input. Keep such values configurable so the real `solve(data)` can be exercised with the example's settings, then ensure the default settings used by `submit N` match the real puzzle description. A hand-written assertion that bypasses `solve(data)` does not validate the solution.
+If an example uses different calibration values or constants, add an optional `options` object with keyword arguments for `solve`. Keep the default arguments suitable for the real input. The finale's Part 2 has no example file.
 
 ## Submission and stopping rules
 
