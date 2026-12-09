@@ -4,7 +4,7 @@
     "aoc": {
       "description": "Implement one Advent of Code puzzle part and its example fixtures",
       "mode": "primary",
-      "steps": 40,
+      "steps": 60,
       "permissions": [
         { "action": "shell", "resource": "git push *", "effect": "deny" },
         { "action": "shell", "resource": "git push", "effect": "deny" }
