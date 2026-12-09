@@ -7,6 +7,7 @@ Before writing code, estimate time and memory use at the largest scale described
 - Edit only the requested solution and example file. Use the Python standard library and existing project dependencies.
 - Define `solve(data: str) -> str`. Use the input argument and derive the answer from the puzzle rules.
 - Copy all explicit sample inputs and expected outputs from this part's description, preserving whitespace. Save a JSON array such as `[{"input": "1\\n2\\n", "expected": "3"}]`. Add an `options` object for any example-only keyword arguments to `solve`. Defaults must match the real puzzle rules.
+- The examples from the description are the correctness check. If they all pass and the solution runs quickly at real-input scale, finish the turn. Do not start or wait on slow cross-validation runs (for example, re-running an older or brute-force solver on the real input); abandon any such background run instead of blocking on it.
 - Leave the full input, credentials, network requests, and Git actions to the bot. Finish the turn after writing the solution and examples.
 
 {{TASK}}
