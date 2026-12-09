@@ -4,15 +4,17 @@
     "aoc": {
       "description": "Implement one Advent of Code puzzle part and its example fixtures",
       "mode": "primary",
-      "steps": 20
+      "steps": 20,
+      "permissions": [
+        { "action": "shell", "resource": "git push *", "effect": "deny" },
+        { "action": "shell", "resource": "git push", "effect": "deny" }
+      ]
     }
   },
   "permissions": [
     { "action": "read", "resource": "*.env", "effect": "deny" },
     { "action": "read", "resource": "*.env.*", "effect": "deny" },
     { "action": "edit", "resource": "*.env", "effect": "deny" },
-    { "action": "edit", "resource": "*.env.*", "effect": "deny" },
-    { "action": "shell", "resource": "git push *", "effect": "deny" },
-    { "action": "shell", "resource": "git push", "effect": "deny" }
+    { "action": "edit", "resource": "*.env.*", "effect": "deny" }
   ]
 }
