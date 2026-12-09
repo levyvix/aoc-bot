@@ -101,9 +101,12 @@ class WorkflowTests(unittest.TestCase):
         with patch.object(prompt, "PROMPT_TEMPLATE", PROMPT_TEMPLATE):
             self.assertEqual(cli.main(["render-prompt"]), 0)
         rendered = (day_dir(2024, 3) / "prompt.md").read_text()
-        self.assertIn("Part 2: read `.aoc/2024/3/puzzle-part2.md`", rendered)
-        self.assertIn("solutions/2024/3/part2.py", rendered)
+        self.assertIn("Part 2: write `solutions/2024/3/part2.py`", rendered)
         self.assertIn(".aoc/2024/3/examples-part2.json", rendered)
+        self.assertIn("### Puzzle part 1", rendered)
+        self.assertIn("### Puzzle part 2", rendered)
+        self.assertIn("Part 1", rendered)
+        self.assertIn("Part 2", rendered)
         self.assertNotIn("part1.py", rendered)
         self.assertFalse((day_dir(2024, 4) / "prompt.md").exists())
 
