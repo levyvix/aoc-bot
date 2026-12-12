@@ -1,43 +1,47 @@
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
+
+from aoc_bot.solution_paths import part_file
 
 
-def _run_git(*args: str) -> None:
-    subprocess.run(["git", *args], check=True)
+def _git(*args: str) -> str:
+    return subprocess.check_output(["git", *args], text=True).strip()
 
 
 def push_solutions(year: int, day: int) -> int:
-    _discard_aoc_artifacts()
-    branch = subprocess.check_output(
-        ["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True
-    ).strip()
-    _run_git("pull", "--rebase", "--autostash", "origin", branch)
-
-    _run_git("add", f"solutions/{year}/{day}/")
-    staged = subprocess.run(["git", "diff", "--staged", "--quiet"])
-    if staged.returncode == 0:
-        print(f"No solution changes to commit for {year} day {day}")
+    """Publish only explicitly requested solution files from a synchronized branch."""
+    if os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "yes", "true"}:
+        print("DRY RUN — push skipped")
         return 0
 
-    _run_git("commit", "-m", f"aoc: {year} day {day} solutions")
-    _run_git("pull", "--rebase", "--autostash", "origin", branch)
-    _run_git("push", "origin", f"HEAD:{branch}")
-    return 0
+    files = []
+    for part in (1, 2):
+        path = part_file(year, day, part)
+        if path.resolve() != path.absolute():
+            raise ValueError(f"Refusing to publish a symlinked solution: {path}")
+        if path.is_file():
+            files.append(str(path))
+    if not files:
+        raise ValueError(f"No solution files to publish for {year} day {day}")
 
-
-def _discard_aoc_artifacts() -> None:
-    """Drop ephemeral .aoc files so git pull/push is not blocked."""
-    subprocess.run(["git", "clean", "-fd", "--", ".aoc"], check=False)
-
-
-def pull_rebase() -> int:
     try:
-        _discard_aoc_artifacts()
-        branch = subprocess.check_output(
-            ["git", "rev-parse", "--abbrev-ref", "HEAD"], text=True
-        ).strip()
-        _run_git("pull", "--rebase", "--autostash", "origin", branch)
-        return 0
-    except subprocess.CalledProcessError:
+        if _git("diff", "--cached", "--name-only"):
+            raise ValueError("Commit or unstage existing changes before publishing solutions.")
+        branch = _git("symbolic-ref", "--short", "HEAD")
+        ref = f"refs/heads/{branch}"
+        remote = _git("ls-remote", "--exit-code", "origin", ref)
+        if remote.split()[0] != _git("rev-parse", "HEAD"):
+            raise ValueError("Synchronize the current branch with origin before publishing.")
+        _git("add", "--force", "--", *files)
+        if not _git("diff", "--cached", "--name-only", "--", *files):
+            print(f"No solution changes to commit for {year} day {day}")
+            return 0
+        _git("commit", "--only", "-m", f"aoc: {year} day {day} solutions", "--", *files)
+        _git("push", "origin", f"HEAD:{ref}")
+    except subprocess.CalledProcessError as exc:
+        print(f"Could not publish solutions: {exc}", file=sys.stderr)
         return 1
+    return 0

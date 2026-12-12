@@ -3,29 +3,30 @@ from __future__ import annotations
 import json
 import os
 import sys
-import time
 from datetime import datetime
 
 from aoc_bot.artifacts import (
     active_year_day,
-    day_dir,
     load_meta,
     prepared_dir,
     required_parts,
     resolve_year_day,
     write_artifacts,
+    write_text,
 )
-from aoc_bot.client import AoCClient, SubmitResult
+from aoc_bot.client import AoCClient, SubmitResult, submit_with_retry
 from aoc_bot.config import (
+    EST,
     SUBMIT_COOLDOWN_SECONDS,
     Settings,
-    EST,
     current_aoc_day,
     is_historical_replay,
     max_event_day,
     resolve_day,
 )
 from aoc_bot.solver.local import LocalSolver
+from aoc_bot.storage import history
+from aoc_bot.workflow.validation import check_examples, part_test_result
 
 
 def prepare() -> int:
@@ -42,7 +43,12 @@ def prepare() -> int:
         page = client.get_puzzle_page(day)
 
     meta = write_artifacts(
-        settings.year, day, puzzle_input, page.part1_html, page.part2_html, page.title,
+        settings.year,
+        day,
+        puzzle_input,
+        page.part1_html,
+        page.part2_html,
+        page.title,
         stars=page.stars,
     )
     print(json.dumps(meta, indent=2))
@@ -80,10 +86,18 @@ def refresh() -> int:
         page = client.get_puzzle_page(day)
 
     meta = write_artifacts(
-        year, day, puzzle_input, page.part1_html, page.part2_html, page.title, stars=page.stars,
+        year,
+        day,
+        puzzle_input,
+        page.part1_html,
+        page.part2_html,
+        page.title,
+        stars=page.stars,
     )
     if meta.get("finale"):
-        print("Finale day — no Part 2 puzzle text; submit Part 2 after Part 1 to claim the last star.")
+        print(
+            "Finale day — no Part 2 puzzle text; submit Part 2 after Part 1 to claim the last star."
+        )
         print(json.dumps(meta, indent=2))
         return 0
     if not meta["has_part2"]:
@@ -100,83 +114,16 @@ def puzzle(part: int) -> int:
     path = directory / f"puzzle-part{part}.md"
     if not path.exists():
         if part == 2 and load_meta(directory).get("finale"):
-            print(
-                "Finale day — there is no Part 2 puzzle. "
-                "Run submit 2 to claim the final star."
-            )
+            print("Finale day — there is no Part 2 puzzle. Run submit 2 to claim the final star.")
             return 0
         print(f"ERROR: {path} not found.", file=sys.stderr)
         if part == 2:
-            print("Part 2 unlocks after Part 1 is accepted. Run: submit 1 → refresh", file=sys.stderr)
+            print(
+                "Part 2 unlocks after Part 1 is accepted. Run: submit 1 → refresh", file=sys.stderr
+            )
         return 1
     print(path.read_text(encoding="utf-8"))
     return 0
-
-
-def check_examples(part: int) -> int:
-    year, day = active_year_day()
-    metadata = load_meta(prepared_dir(year, day))
-    if part == 2 and metadata["finale"]:
-        return 0
-
-    path = day_dir(year, day) / f"examples-part{part}.json"
-    if not path.is_file():
-        raise ValueError(f"Missing {path}. Save the puzzle examples before checking this part.")
-    examples = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(examples, list) or not examples:
-        raise ValueError(f"{path} must contain at least one example.")
-    solver = LocalSolver()
-    for index, example in enumerate(examples, start=1):
-        if (
-            not isinstance(example, dict)
-            or not isinstance(example.get("input"), str)
-            or not isinstance(example.get("expected"), str)
-            or not isinstance(example.get("options", {}), dict)
-        ):
-            raise ValueError(f"Invalid example {index} in {path}.")
-        try:
-            answer = solver.solve(
-                year=year,
-                day=day,
-                part=part,
-                puzzle_html="",
-                puzzle_input=example["input"],
-                options=example.get("options"),
-            ).answer
-        except Exception as exc:
-            raise ValueError(f"Part {part} example {index} failed: {exc}") from exc
-        if answer != example["expected"]:
-            raise ValueError(
-                f"Part {part} example {index}: expected {example['expected']!r}, got {answer!r}."
-            )
-    print(f"Part {part}: {len(examples)} example(s) passed")
-    return 0
-
-
-def part_test_result(
-    *,
-    year: int,
-    day: int,
-    part: int,
-    puzzle_input: str,
-    solver: LocalSolver,
-) -> tuple[bool, str]:
-    path = solver.part_path(year, day, part)
-    if not path.exists():
-        return False, f"missing {path}"
-    try:
-        result = solver.solve(
-            year=year,
-            day=day,
-            part=part,
-            puzzle_html="",
-            puzzle_input=puzzle_input,
-        )
-    except (NotImplementedError, AttributeError) as exc:
-        return False, f"part{part} not implemented: {exc}"
-    if not result.answer:
-        return False, f"part{part} returned empty answer"
-    return True, result.answer
 
 
 def assert_day() -> int:
@@ -284,13 +231,17 @@ def _submission_answer(year: int, day: int, part: int) -> str:
     check_examples(part)
     puzzle_input = (directory / "input.txt").read_text(encoding="utf-8")
     try:
-        return LocalSolver().solve(
-            year=year,
-            day=day,
-            part=part,
-            puzzle_html="",
-            puzzle_input=puzzle_input,
-        ).answer
+        return (
+            LocalSolver()
+            .solve(
+                year=year,
+                day=day,
+                part=part,
+                puzzle_html="",
+                puzzle_input=puzzle_input,
+            )
+            .answer
+        )
     except Exception as exc:
         raise ValueError(f"Part {part} failed on the puzzle input: {exc}") from exc
 
@@ -308,26 +259,28 @@ def submit_part(*, part: int, rejected_answers: set[str] | None = None) -> tuple
     except (OSError, ValueError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1, str(exc)
-    if rejected_answers is not None and answer in rejected_answers:
-        return 1, "AoC already rejected this answer. Change the solution before submitting again."
+    key = history.submission_key(year, day, part, answer)
+    previous = history.rejection(key)
+    if previous is not None or (rejected_answers is not None and answer in rejected_answers):
+        message = "AoC already rejected this answer. Change the solution before submitting again."
+        if previous:
+            message += f" {previous}"
+        print(message, file=sys.stderr)
+        return 1, message
 
     with AoCClient(settings.session, year) as client:
-        outcome = None
-        for attempt in range(5):
-            outcome = client.submit_detail(day, part, answer)
-            if outcome.result != SubmitResult.TOO_SOON or attempt == 4:
-                break
-            wait = SUBMIT_COOLDOWN_SECONDS * (attempt + 1)
-            print(f"Rate limited — sleeping {wait}s (AoC allows ~1 submit/min)")
-            time.sleep(wait)
-
-    assert outcome is not None
+        outcome = submit_with_retry(client, day, part, answer, cooldown=SUBMIT_COOLDOWN_SECONDS)
+    history.record_submission(key, outcome.result.value, outcome.feedback)
     print(f"Submitted part {part} answer: {answer}")
     print(f"Result: {outcome.result.value}")
     if outcome.feedback:
         print(outcome.feedback)
 
     if outcome.result in (SubmitResult.CORRECT, SubmitResult.ALREADY_COMPLETE):
+        directory = prepared_dir(year, day)
+        metadata = load_meta(directory)
+        metadata["stars"] = max(part, metadata.get("stars", 0))
+        write_text(directory / "meta.json", json.dumps(metadata, indent=2))
         print(f"OK part {part} accepted")
         return 0, ""
 

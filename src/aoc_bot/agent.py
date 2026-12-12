@@ -4,16 +4,53 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
-from aoc_bot.artifacts import ARTIFACT_DIR, day_dir, prepared_dir
+from aoc_bot.artifacts import ARTIFACT_DIR, day_dir, prepared_dir, write_text
+from aoc_bot.benchmark_sandbox import isolated_command
 
 DEFAULT_AGENT_TIMEOUT_SECONDS = 1800
 MODEL_CONFIG = ARTIFACT_DIR / "config.json"
+
+
+def _agent_environment() -> dict[str, str]:
+    """OpenCode uses its own /connect store. Never pass the bot's session or API keys."""
+    allowed = {
+        "PATH",
+        "HOME",
+        "USER",
+        "SHELL",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "TERM",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "NO_COLOR",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME",
+        "SYSTEMROOT",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PATHEXT",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "OPENCODE_CONFIG",
+        "OPENCODE_CONFIG_DIR",
+        "AOC_YEAR",
+        "AOC_DAY",
+        "AOC_DRY_RUN",
+    }
+    return {key: value for key, value in os.environ.items() if key in allowed}
 
 
 def _agent_command(
@@ -59,6 +96,7 @@ def _render_json_event(event: dict) -> list[str]:
 def _available_models() -> list[str]:
     result = subprocess.run(
         ["opencode", "models"],
+        env=_agent_environment(),
         capture_output=True,
         text=True,
         timeout=60,
@@ -81,9 +119,7 @@ def _available_models() -> list[str]:
 
 def _choose_model() -> str:
     if not sys.stdin.isatty():
-        raise ValueError(
-            "No model is saved yet. Run `uv run aoc model` in a terminal first."
-        )
+        raise ValueError("No model is saved yet. Run `uv run aoc model` in a terminal first.")
 
     models = _available_models()
     if not models:
@@ -98,18 +134,25 @@ def _choose_model() -> str:
     while True:
         choice = input(f"Selection [1-{len(models)}]: ").strip()
         try:
-            model_id = models[int(choice) - 1]
+            number = int(choice)
+            if number < 1:
+                raise ValueError
+            model_id = models[number - 1]
         except (ValueError, IndexError):
             print("Enter one of the listed numbers, or Ctrl+C to cancel.")
             continue
-        ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
-        settings = {}
-        if MODEL_CONFIG.exists():
-            settings = json.loads(MODEL_CONFIG.read_text(encoding="utf-8"))
-        settings["opencode_model"] = model_id
-        MODEL_CONFIG.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
-        print(f"Saved {model_id} in {MODEL_CONFIG}")
+        save_model(model_id)
         return model_id
+
+
+def save_model(model_id: str) -> None:
+    ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+    settings = json.loads(MODEL_CONFIG.read_text(encoding="utf-8")) if MODEL_CONFIG.exists() else {}
+    if not isinstance(settings, dict):
+        raise ValueError(f"Expected a JSON object in {MODEL_CONFIG}")
+    settings["opencode_model"] = model_id
+    write_text(MODEL_CONFIG, json.dumps(settings, indent=2) + "\n")
+    print(f"Saved {model_id} in {MODEL_CONFIG}")
 
 
 def choose_model() -> str:
@@ -125,11 +168,19 @@ def configured_model() -> str:
     return _configured_model()
 
 
-def session_usage(session_id: str) -> dict | None:
+def session_usage(
+    session_id: str, *, benchmark_profile: Path | None = None, model: str = ""
+) -> dict | None:
     """Read V2 usage from persisted messages, including the final streamed step."""
     try:
+        prefix = ["opencode"]
+        if benchmark_profile is not None:
+            prefix = isolated_command(
+                benchmark_profile, model, shutil.which("opencode") or "opencode"
+            )
         result = subprocess.run(
-            ["opencode", "session", "export", "--sanitize", session_id],
+            [*prefix, "session", "export", "--sanitize", session_id],
+            env=_agent_environment(),
             capture_output=True,
             text=True,
             timeout=10,
@@ -142,8 +193,12 @@ def session_usage(session_id: str) -> dict | None:
         return None
 
     usage = {
-        "steps": 0, "input": 0, "output": 0, "reasoning": 0,
-        "cache_read": 0, "cache_write": 0, "cost": 0.0,
+        "steps": 0,
+        "input": 0,
+        "output": 0,
+        "reasoning": 0,
+        "cache_read": 0,
+        "cache_write": 0,
     }
     for message in messages:
         if not isinstance(message, dict) or message.get("type") != "assistant":
@@ -157,7 +212,8 @@ def session_usage(session_id: str) -> dict | None:
         cache = tokens.get("cache") or {}
         usage["cache_read"] += cache.get("read") or 0
         usage["cache_write"] += cache.get("write") or 0
-        usage["cost"] += message.get("cost") or 0
+        if message.get("cost") is not None:
+            usage["cost"] = usage.get("cost", 0.0) + message["cost"]
     return usage if usage["steps"] else None
 
 
@@ -177,6 +233,13 @@ def _configured_model() -> str:
 
 
 def _stop_process(process: subprocess.Popen[str]) -> None:
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        return
     process.terminate()
     try:
         process.wait(timeout=30)
@@ -193,6 +256,8 @@ def run_agent(
     agent_name: str | None = None,
     session_id: str | None = None,
     session_id_callback: Callable[[str], None] | None = None,
+    timeout_seconds: int | None = None,
+    benchmark_profile: Path | None = None,
 ) -> int:
     year = os.environ.get("AOC_YEAR")
     day = os.environ.get("AOC_DAY")
@@ -232,6 +297,9 @@ def run_agent(
         session_id=session_id,
         track_session=track_session,
     )
+    prefix = [executable]
+    if benchmark_profile is not None:
+        prefix = isolated_command(benchmark_profile, model_name, executable)
     model_label = f", model={model_name}" if model_name else ""
     print(
         f"==> OpenCode agent ({year} day {day}{model_label})",
@@ -241,20 +309,29 @@ def run_agent(
     timeout_raw = os.environ.get("AGENT_TIMEOUT_SECONDS")
     timeout = int(timeout_raw) if timeout_raw else DEFAULT_AGENT_TIMEOUT_SECONDS
 
+    if timeout_seconds is not None:
+        timeout = min(timeout, timeout_seconds)
+    if timeout <= 0:
+        print("ERROR: agent timeout must be positive", file=sys.stderr)
+        return 124
+
     output_path.parent.mkdir(parents=True, exist_ok=True)
     mode = "a" if session_id else "w"
     with output_path.open(mode, encoding="utf-8") as output_handle:
         process = subprocess.Popen(
-            [executable, *command[1:]],
+            [*prefix, *command[1:]],
+            env=_agent_environment(),
+            start_new_session=os.name == "posix",
             stdout=subprocess.PIPE,
             stderr=None,
             text=True,
             bufsize=1,
         )
-        assert process.stdout is not None
+        stream = process.stdout
+        assert stream is not None
 
         def copy_output() -> None:
-            for line in process.stdout:
+            for line in stream:
                 if track_session:
                     try:
                         event = json.loads(line)
@@ -264,7 +341,9 @@ def run_agent(
                     if found_session_id and session_id_callback:
                         session_id_callback(str(found_session_id))
                     output_lines = (
-                        _render_json_event(event) if isinstance(event, dict) else [line.rstrip("\n")]
+                        _render_json_event(event)
+                        if isinstance(event, dict)
+                        else [line.rstrip("\n")]
                     )
                     for output_line in output_lines:
                         if output_line:
@@ -294,3 +373,5 @@ def run_agent(
             raise
         finally:
             reader.join(timeout=10)
+            if not reader.is_alive():
+                stream.close()

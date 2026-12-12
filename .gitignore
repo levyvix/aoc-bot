@@ -5,7 +5,6 @@ prompt-review.md
 __pycache__/
 *.pyc
 .pytest_cache/
-uv.lock
 inputs/
 *.egg-info/
 dist/

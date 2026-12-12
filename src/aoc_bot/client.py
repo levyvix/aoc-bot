@@ -10,9 +10,9 @@ from bs4 import BeautifulSoup
 
 from aoc_bot.config import (
     AOC_BASE_URL,
-    USER_AGENT,
-    POLL_INTERVAL_SECONDS,
     MAX_UNLOCK_WAIT_SECONDS,
+    POLL_INTERVAL_SECONDS,
+    USER_AGENT,
     is_finale_day,
 )
 
@@ -104,16 +104,22 @@ class AoCClient:
         """True when the logged-in account has both stars for this day."""
         return self._earned_stars(self._account_page(f"/{self.year}/day/{day}")) == 2
 
-    def completed_days(self) -> set[int]:
+    def calendar_stars(self) -> dict[int, int]:
         page = self._account_page(f"/{self.year}")
         if page.select_one(".calendar") is None:
             raise ValueError(f"Could not read the Advent of Code {self.year} calendar.")
-        complete = set()
-        for link in page.select(".calendar a.calendar-verycomplete[href]"):
-            match = re.fullmatch(rf"/{self.year}/day/(\d+)", link["href"])
+        stars = {}
+        for link in page.select(".calendar a[href]"):
+            match = re.fullmatch(rf"/{self.year}/day/(\d+)", str(link["href"]))
             if match:
-                complete.add(int(match.group(1)))
-        return complete
+                classes = link.get("class") or ()
+                stars[int(match.group(1))] = (
+                    2 if "calendar-verycomplete" in classes else int("calendar-complete" in classes)
+                )
+        return stars
+
+    def completed_days(self) -> set[int]:
+        return {day for day, count in self.calendar_stars().items() if count == 2}
 
     def next_incomplete_day(self, last_day: int) -> int | None:
         """Return the first day not marked complete by the signed-in account."""
@@ -130,7 +136,7 @@ class AoCClient:
             if title_match:
                 title = title_match.group(1).strip()
 
-        articles = soup.select("article.day-desc")
+        articles = list(soup.select("article.day-desc"))
         if not articles:
             articles = soup.find_all("article")
         if not articles:
@@ -211,10 +217,22 @@ class AoCClient:
         cooldown: int,
         max_attempts: int = 5,
     ) -> SubmitResult:
-        for attempt in range(max_attempts):
-            outcome = self.submit_detail(day, part, answer)
-            if outcome.result != SubmitResult.TOO_SOON:
-                return outcome.result
-            wait = cooldown * (attempt + 1)
-            time.sleep(wait)
-        return SubmitResult.TOO_SOON
+        return submit_with_retry(
+            self, day, part, answer, cooldown=cooldown, max_attempts=max_attempts
+        ).result
+
+
+def submit_with_retry(
+    client: AoCClient, day: int, part: int, answer: str, *, cooldown: int, max_attempts: int = 5
+) -> SubmitOutcome:
+    """Retry only explicit cooldown responses. A transport failure may mask a successful POST."""
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be positive")
+    for attempt in range(1, max_attempts + 1):
+        outcome = client.submit_detail(day, part, answer)
+        if outcome.result != SubmitResult.TOO_SOON or attempt == max_attempts:
+            return outcome
+        wait = cooldown * attempt
+        print(f"Rate limited — sleeping {wait}s")
+        time.sleep(wait)
+    raise AssertionError("unreachable")

@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 
-from aoc_bot.solution_paths import part_file
 from aoc_bot.solver.base import SolveResult
+from aoc_bot.solver.sandbox import solve_in_subprocess
 
 
 class LocalSolver:
@@ -36,24 +34,4 @@ class LocalSolver:
         if not path.exists():
             raise FileNotFoundError(f"No solution file: {path}")
 
-        module_name = f"aoc_{year}_day_{day}_part_{part}"
-        spec = importlib.util.spec_from_file_location(module_name, path)
-        if spec is None or spec.loader is None:
-            raise ImportError(f"Could not load {path}")
-
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[module_name] = module
-        spec.loader.exec_module(module)
-
-        fn = None
-        for name in ("solve", f"part{part}"):
-            if hasattr(module, name):
-                fn = getattr(module, name)
-                break
-        if fn is None:
-            raise AttributeError(f"{path} must define solve(data: str) -> str")
-
-        answer = fn(puzzle_input, **(options or {}))
-        if not isinstance(answer, (str, int)) or isinstance(answer, bool) or not str(answer).strip():
-            raise ValueError(f"{path} must return a nonempty answer")
-        return SolveResult(answer=str(answer).strip())
+        return SolveResult(answer=solve_in_subprocess(path, part, puzzle_input, options or {}))

@@ -2,18 +2,20 @@ from __future__ import annotations
 
 import argparse
 import os
+import sqlite3
+import subprocess
 import sys
 from pathlib import Path
 
 import httpx
 
+from aoc_bot import toolkit
 from aoc_bot.agent import choose_model, run_agent
-from aoc_bot.config import Settings
 from aoc_bot.artifacts import active_year_day, skip_commit_enabled
+from aoc_bot.config import Settings
 from aoc_bot.git_push import push_solutions
 from aoc_bot.prompt import render_prompt
 from aoc_bot.replay import replay_year, solve_day
-from aoc_bot import toolkit
 
 
 def _add_part_commands(sub: argparse._SubParsersAction) -> None:
@@ -34,7 +36,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("meta", help="Print metadata for the selected puzzle")
     sub.add_parser("input-path", help="Print path to puzzle input file")
     sub.add_parser("assert-day", help="Exit 1 if prepared artifacts do not match AOC_YEAR/AOC_DAY")
-    sub.add_parser("render-prompt", help="Write the autonomous agent prompt for the selected puzzle")
+    sub.add_parser(
+        "render-prompt", help="Write the autonomous agent prompt for the selected puzzle"
+    )
     sub.add_parser("verify", help="Post-agent sanity check (assert-day + solution files)")
     sub.add_parser("model", help="Choose and save an OpenCode model for this project")
 
@@ -88,6 +92,49 @@ def build_parser() -> argparse.ArgumentParser:
         help="Commit and push each solution after it is accepted",
     )
 
+    batch.add_argument(
+        "--continue-on-error", action="store_true", help="Finish the range and report failed days"
+    )
+    sub.add_parser("resume", help="Resume the last unfinished solve in the current dry-run mode")
+    sub.add_parser("doctor", help="Check local installation and configuration")
+    status = sub.add_parser("status", help="Show the Advent of Code calendar")
+    status.add_argument("--year", type=int)
+    status.add_argument("--offline", action="store_true")
+    stats = sub.add_parser("stats", help="Summarize saved runs")
+    stats.add_argument("--year", type=int)
+    history = sub.add_parser("history", help="List recent runs")
+    history.add_argument("--year", type=int)
+    history.add_argument("--limit", type=int, default=20)
+    watch = sub.add_parser(
+        "watch", help="Wait for the next Eastern midnight release and prepare it"
+    )
+    watch.add_argument(
+        "--solve", action="store_true", help="Solve and submit on release unless in dry-run mode"
+    )
+    test = sub.add_parser("test", help="Run saved examples offline")
+    selection = test.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--all", action="store_true")
+    selection.add_argument("--day", type=int)
+    test.add_argument("--year", type=int)
+    test.add_argument("--part", type=int, choices=(1, 2))
+    benchmark = sub.add_parser(
+        "benchmark", help="Compare models on saved puzzles without submitting"
+    )
+    benchmark.add_argument(
+        "--verify-input",
+        action="store_true",
+        help="Also compare real input answers against local solutions",
+    )
+    benchmark.add_argument(
+        "--select-best",
+        action="store_true",
+        help="Save the most successful model, breaking ties by time",
+    )
+    benchmark.add_argument("--year", required=True, type=int)
+    benchmark.add_argument("--days", required=True, nargs="+", type=int)
+    benchmark.add_argument("--part", type=int, choices=(1, 2), default=1)
+    benchmark.add_argument("--models", required=True, nargs="+", metavar="PROVIDER/MODEL")
+
     _add_part_commands(sub)
     return parser
 
@@ -104,6 +151,41 @@ def main(argv: list[str] | None = None) -> int:
         match args.command:
             case None:
                 return solve_day()
+            case "resume":
+                from aoc_bot.replay import resume
+
+                return resume()
+            case "watch":
+                from aoc_bot.commands import watch
+
+                return watch(solve=args.solve)
+            case "benchmark":
+                from aoc_bot.benchmark import benchmark
+
+                return benchmark(
+                    args.year,
+                    args.days,
+                    args.part,
+                    args.models,
+                    verify_input=args.verify_input,
+                    select_best=args.select_best,
+                )
+            case "test":
+                from aoc_bot.commands import validate_solutions
+
+                return validate_solutions(args.year, args.day, args.part)
+            case "history" | "status" | "doctor" | "stats":
+                from aoc_bot import ui
+
+                if args.command == "doctor":
+                    return ui.doctor()
+                if args.command == "history":
+                    if args.limit < 1:
+                        raise ValueError("--limit must be positive")
+                    return ui.history(args.year, limit=args.limit)
+                if args.command == "status":
+                    return ui.status(args.year, offline=args.offline)
+                return ui.stats(args.year)
             case "prepare":
                 return toolkit.prepare()
             case "refresh":
@@ -166,9 +248,13 @@ def main(argv: list[str] | None = None) -> int:
                     year=year,
                     start_day=start,
                     end_day=end,
+                    continue_on_error=args.continue_on_error,
                     skip_commit=skip,
                 )
-    except (ValueError, OSError, httpx.HTTPError) as exc:
+    except KeyboardInterrupt:
+        print("Cancelled.", file=sys.stderr)
+        return 130
+    except (ValueError, OSError, httpx.HTTPError, sqlite3.Error, subprocess.SubprocessError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     except KeyError as exc:
