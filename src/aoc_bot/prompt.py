@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from aoc_bot.artifacts import (
     PROMPT_TEMPLATE,
@@ -22,9 +23,7 @@ def _puzzle_block(prepared: Path, part: int) -> str:
     for p in (1,) if part == 1 else (1, 2):
         path = prepared / f"puzzle-part{p}.md"
         if path.is_file():
-            blocks.append(
-                f"### Puzzle part {p}\n\n{path.read_text(encoding='utf-8').strip()}\n"
-            )
+            blocks.append(f"### Puzzle part {p}\n\n{path.read_text(encoding='utf-8').strip()}\n")
     return "\n".join(blocks)
 
 
@@ -38,7 +37,11 @@ def render_prompt(
 
     if part is None:
         dry_run = os.environ.get("AOC_DRY_RUN", "").lower() in {"1", "true", "yes"}
-        part = 1 if dry_run else min(2, metadata.get("stars", int(metadata.get("has_part2", False))) + 1)
+        part = (
+            1
+            if dry_run
+            else min(2, metadata.get("stars", int(metadata.get("has_part2", False))) + 1)
+        )
 
     if continuation:
         task = (

@@ -26,6 +26,6 @@ def strip_html(html: str) -> str:
     text = re.sub(r"\n{3,}", "\n\n", text)
     sections = iter(unescape(text).split("\0"))
     result = next(sections)
-    for block, section in zip(blocks, sections):
+    for block, section in zip(blocks, sections, strict=False):
         result += block + section
     return result.strip()

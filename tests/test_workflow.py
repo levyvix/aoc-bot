@@ -15,7 +15,6 @@ from aoc_bot.client import AoCClient, PuzzlePage, SubmitOutcome, SubmitResult
 from aoc_bot.solution_paths import part_file
 from aoc_bot.solver.base import strip_html
 
-
 PROMPT_TEMPLATE = Path(__file__).resolve().parents[1] / "prompts/autonomous.md.template"
 
 

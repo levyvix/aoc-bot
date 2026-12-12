@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -108,3 +110,18 @@ def resolve_day(settings: Settings) -> int:
             f"(year={settings.year}, eastern date={datetime.now(EST).date()})"
         )
     return day
+
+
+@contextmanager
+def selected_day(year: int, day: int) -> Iterator[None]:
+    values = {"AOC_YEAR": str(year), "AOC_DAY": str(day)}
+    previous = {key: os.environ.get(key) for key in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
